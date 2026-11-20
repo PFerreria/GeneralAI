@@ -1,0 +1,15 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+sqlmodel
+httpx
+python-multipart
+sse-starlette
+pypdf
+ruff
+pytest
+pytest-asyncio
+pytest-cov
+mypy
+#garak #won't use for now
