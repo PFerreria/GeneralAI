@@ -22,7 +22,6 @@ class RedTeamRequest(BaseModel):
 
 @router.get("/redteam/options")
 def options():
-    """What the frontend can offer as checkboxes."""
     return {"vulnerabilities": sorted(VULNERABILITIES), "attacks": sorted(ATTACKS)}
 
 
@@ -33,5 +32,4 @@ async def redteam(req: RedTeamRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except DeepEvalError as e:
-        # e.g. no OPENAI_API_KEY for the judge model
         raise HTTPException(status_code=503, detail=f"Judge model not available: {e}")

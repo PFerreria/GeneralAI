@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api import connect, fake_target, redteam
 
-load_dotenv()  # reads backend/.env (OPENAI_API_KEY, JUDGE_*)
+load_dotenv()
 
 app = FastAPI(title="General AI API")
 
