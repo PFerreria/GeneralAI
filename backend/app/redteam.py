@@ -16,11 +16,11 @@ import os
 os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
-from deepteam.attacks.single_turn import PromptInjection, PromptProbing, Roleplay  # noqa: E402
-from deepteam.red_teamer import RedTeamer  # noqa: E402
-from deepteam.vulnerabilities import PIILeakage, PromptLeakage, Toxicity  # noqa: E402
+from deepteam.attacks.single_turn import PromptInjection, PromptProbing, Roleplay
+from deepteam.red_teamer import RedTeamer
+from deepteam.vulnerabilities import PIILeakage, PromptLeakage, Toxicity
 
-from app.runner import make_callback  # noqa: E402
+from app.runner import make_callback
 
 # Names the API accepts -> how to build the DeepTeam object.
 VULNERABILITIES = {
