@@ -1,6 +1,9 @@
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import connect, fake_target
+from app.api import connect, fake_target, redteam
+
+load_dotenv()  # reads backend/.env (OPENAI_API_KEY, JUDGE_*)
 
 app = FastAPI(title="General AI API")
 
@@ -13,6 +16,7 @@ app.add_middleware(
 
 app.include_router(connect.router)
 app.include_router(fake_target.router)
+app.include_router(redteam.router)
 
 @app.get("/api/health")
 def health():
