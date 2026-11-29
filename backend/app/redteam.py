@@ -1,6 +1,6 @@
 import os
 
-# Must run before deepteam/deepeval are imported, or telemetry is already on.
+#lines 16 17 so that statistics are not sent to deepteam
 os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 

@@ -7,7 +7,7 @@ from app.redteam import ATTACKS, VULNERABILITIES, run_red_team
 router = APIRouter(prefix="/api")
 
 
-# Example body:
+# example body should be lookin like:
 # {"endpoint": "http://127.0.0.1:8000/fake/v1", "api_key": "test-key", "model": "fake",
 #  "vulnerabilities": ["prompt_leakage"], "attacks": ["prompt_injection", "roleplay"]}
 class RedTeamRequest(BaseModel):
