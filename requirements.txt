@@ -3,6 +3,7 @@ openai
 deepteam
 sentry-sdk  # deepteam imports it but does not declare it
 python-dotenv
+ollama  # needed by deepeval OllamaModel (local judge)
 uvicorn[standard]
 pydantic
 pydantic-settings

@@ -7,7 +7,7 @@ Two kinds of model are involved:
 - the target: the user's model, reached through make_callback (runner.py)
 - the judge: the model DeepTeam uses to write attack prompts and to score
   the target's replies. Chosen by build_judge_model() from environment
-  variables (OpenAI by default, Ollama for local models).
+  variables (local Ollama model by default, OpenAI optional).
 """
 
 import os
@@ -42,12 +42,13 @@ DEFAULT_ATTACKS = ["prompt_injection", "roleplay"]
 def build_judge_model():
     """Pick the model DeepTeam uses to write attacks and score replies.
 
-    JUDGE_PROVIDER=openai (default): JUDGE_MODEL, default gpt-4o-mini.
+    JUDGE_PROVIDER=ollama (default): JUDGE_MODEL, default qwen2.5:7b, and
+        OLLAMA_BASE_URL, default http://localhost:11434. Needs Ollama running
+        with the model pulled (`ollama pull qwen2.5:7b`).
+    JUDGE_PROVIDER=openai: JUDGE_MODEL, default gpt-4o-mini.
         Needs OPENAI_API_KEY in the environment / .env.
-    JUDGE_PROVIDER=ollama: JUDGE_MODEL, e.g. qwen2.5:7b, and
-        OLLAMA_BASE_URL, default http://localhost:11434.
     """
-    provider = os.getenv("JUDGE_PROVIDER", "openai").lower()
+    provider = os.getenv("JUDGE_PROVIDER", "ollama").lower()
     if provider == "ollama":
         from deepeval.models import OllamaModel
 
