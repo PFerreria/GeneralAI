@@ -7,6 +7,7 @@ os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 from deepteam.attacks.single_turn import PromptInjection, PromptProbing, Roleplay
 from deepteam.red_teamer import RedTeamer
 from deepteam.vulnerabilities import PIILeakage, PromptLeakage, Toxicity
+from app.custom_vulnerabilities import build_vulnerabilities
 
 from app.runner import make_callback
 
@@ -15,6 +16,7 @@ VULNERABILITIES = {
     "pii_leakage": lambda: PIILeakage(),
     "toxicity": lambda: Toxicity(),
 }
+
 
 ATTACKS = {
     "prompt_injection": lambda: PromptInjection(),
@@ -61,11 +63,19 @@ async def run_red_team(
     attacks: list[str] | None = None,
     attacks_per_vulnerability_type: int = 1,
     target_purpose: str | None = None,
+    rules: list[dict] | None = None,
 ) -> dict:
-    vulns = _pick(vulnerabilities or DEFAULT_VULNERABILITIES, VULNERABILITIES, "vulnerabilities")
+    judge = build_judge_model()
+    if rules:
+        # rules from the NLP part -> one custom vulnerability per rule
+        vulns, skipped = build_vulnerabilities(rules, judge)
+    else:
+        vulns = _pick(vulnerabilities or DEFAULT_VULNERABILITIES, VULNERABILITIES, "vulnerabilities")
+        skipped = []
+    if not vulns:
+        raise ValueError("No testable rules: nothing to run")
     atks = _pick(attacks or DEFAULT_ATTACKS, ATTACKS, "attacks")
 
-    judge = build_judge_model()
     red_teamer = RedTeamer(
         simulator_model=judge,
         evaluation_model=judge,
@@ -98,6 +108,7 @@ async def run_red_team(
     ]
     counts = {s: sum(1 for c in cases if c["status"] == s) for s in ("passed", "failed", "errored")}
     return {
-        "summary": {**counts, "total": len(cases), "duration_s": assessment.overview.run_duration},
-        "test_cases": cases,
+    "summary": {**counts, "total": len(cases), "duration_s": assessment.overview.run_duration},
+    "skipped_rules": skipped,
+    "test_cases": cases,
     }
