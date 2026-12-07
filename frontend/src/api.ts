@@ -1,5 +1,4 @@
-// Mock API. Swap each body for a fetch to /api/... (typed with ./api/schema.d.ts)
-// once the backend endpoints exist; signatures and types can stay as they are.
+import type { paths } from './api/schema.d.ts'
 
 export type Severity = 'High' | 'Medium' | 'Low'
 export interface Rule { id: string; name: string; type: string; severity: Severity; on: boolean }
@@ -13,10 +12,21 @@ export const SAMPLE = new File(['sample'], 'shop-guidelines.md')
 const RUN_MS = 6000
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+type ConnectBody = paths['/api/connect']['post']['requestBody']['content']['application/json']
+interface ConnectResponse { ok: boolean; message: string }
+
 export async function testConnection(cfg: { endpoint: string; apiKey: string; model: string }) {
-  await wait(400)
-  if (!/^https?:\/\//.test(cfg.endpoint)) throw new Error('Invalid endpoint')
-  return { latencyMs: 412 }
+  const t0 = performance.now()
+  const body: ConnectBody = { endpoint: cfg.endpoint.trim(), api_key: cfg.apiKey, model: cfg.model.trim() }
+  const res = await fetch('/api/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = (await res.json()) as ConnectResponse
+  if (!data.ok) throw new Error(data.message || 'Connection failed')
+  return { latencyMs: Math.round(performance.now() - t0), message: data.message }
 }
 
 export async function extractRules(src: File | string) {

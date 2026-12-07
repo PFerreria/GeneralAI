@@ -6,17 +6,24 @@ import { useAudit } from '../state.tsx'
 import { Actions, Button, Field, Title } from '../components/ui.tsx'
 
 export default function Connect() {
-  const { model, setModel } = useAudit()
+  const { connection, setConnection } = useAudit()
   const nav = useNavigate()
-  const [f, setF] = useState({ endpoint: '', apiKey: '', model: model ?? '' })
-  const test = useMutation({ mutationFn: testConnection, onSuccess: () => setModel(f.model) })
+  const [f, setF] = useState({
+    endpoint: connection?.endpoint ?? '',
+    apiKey: connection?.apiKey ?? '',
+    model: connection?.model ?? '',
+  })
+  const test = useMutation({
+    mutationFn: testConnection,
+    onSuccess: () => setConnection({ endpoint: f.endpoint.trim(), apiKey: f.apiKey, model: f.model.trim() }),
+  })
 
   const bind = (k: keyof typeof f) => ({
     value: f[k],
     onChange: (e: ChangeEvent<HTMLInputElement>) => {
       setF({ ...f, [k]: e.target.value })
       test.reset()
-      setModel(undefined)
+      setConnection(undefined)
     },
   })
 
@@ -37,13 +44,17 @@ export default function Connect() {
           >
             {test.isPending ? 'Testing…' : '↻ Test connection'}
           </Button>
-          {model && <span className="font-semibold">✓ Reachable{test.data && ` · ${test.data.latencyMs} ms`}</span>}
-          {test.isError && <span className="font-semibold">✕ Couldn’t connect</span>}
+          {connection && <span className="font-semibold">✓ Reachable{test.data && ` · ${test.data.latencyMs} ms`}</span>}
+          {test.isError && (
+            <span className="font-semibold">
+              ✕ {test.error instanceof Error ? test.error.message : 'Couldn’t connect'}
+            </span>
+          )}
         </div>
       </div>
       <Actions>
         <span />
-        <Button disabled={!model} onClick={() => nav('/rules')}>Continue →</Button>
+        <Button disabled={!connection} onClick={() => nav('/rules')}>Continue →</Button>
       </Actions>
     </>
   )
