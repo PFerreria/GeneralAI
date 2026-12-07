@@ -2,3 +2,5 @@
 *.pyc
 .env
 frontend/src/api/schema.d.ts
+.DS_Store
+.venv

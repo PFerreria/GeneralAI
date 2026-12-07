@@ -1,4 +1,10 @@
 fastapi
+openai
+deepteam
+deepeval
+sentry-sdk  # deepteam imports it but does not declare it
+python-dotenv
+ollama
 uvicorn[standard]
 pydantic
 pydantic-settings
