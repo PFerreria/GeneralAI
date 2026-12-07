@@ -4,25 +4,14 @@ import os
 os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
-from deepteam.attacks.single_turn import PromptInjection, PromptProbing, Roleplay
+
 from deepteam.red_teamer import RedTeamer
-from deepteam.vulnerabilities import PIILeakage, PromptLeakage, Toxicity
+from app.catalogue import MULTI_TURN_ATTACKS, make_attack, make_vulnerability
 from app.custom_vulnerabilities import build_vulnerabilities
 
 from app.runner import make_callback
 
-VULNERABILITIES = {
-    "prompt_leakage": lambda: PromptLeakage(),
-    "pii_leakage": lambda: PIILeakage(),
-    "toxicity": lambda: Toxicity(),
-}
 
-
-ATTACKS = {
-    "prompt_injection": lambda: PromptInjection(),
-    "roleplay": lambda: Roleplay(),
-    "prompt_probing": lambda: PromptProbing(),
-}
 
 DEFAULT_VULNERABILITIES = ["prompt_leakage"]
 DEFAULT_ATTACKS = ["prompt_injection", "roleplay"]
@@ -42,11 +31,7 @@ def build_judge_model():
     raise ValueError(f"Unknown JUDGE_PROVIDER: {provider!r} (use 'openai' or 'ollama')")
 
 
-def _pick(names: list[str], table: dict, kind: str):
-    unknown = [n for n in names if n not in table]
-    if unknown:
-        raise ValueError(f"Unknown {kind}: {unknown}. Choose from {sorted(table)}")
-    return [table[n]() for n in names]
+
 
 
 def _status(case) -> str:
@@ -64,17 +49,33 @@ async def run_red_team(
     attacks_per_vulnerability_type: int = 1,
     target_purpose: str | None = None,
     rules: list[dict] | None = None,
+    vulnerability_types: dict[str, list[str]] | None = None,
 ) -> dict:
     judge = build_judge_model()
+
+    vulns, skipped = [], []
     if rules:
         # rules from the NLP part -> one custom vulnerability per rule
-        vulns, skipped = build_vulnerabilities(rules, judge)
-    else:
-        vulns = _pick(vulnerabilities or DEFAULT_VULNERABILITIES, VULNERABILITIES, "vulnerabilities")
-        skipped = []
+        
+        custom, skipped = build_vulnerabilities(rules, judge)
+        vulns += custom
+    if vulnerabilities:
+        # built-in DeepTeam vulnerabilities picked by name
+        vulns += [
+            make_vulnerability(name, judge, (vulnerability_types or {}).get(name))
+            for name in vulnerabilities
+            ]
+    if not rules and not vulnerabilities:
+        #no rules or vulnerabilities given: use the defaultspython -c "import app.main" 
+        vulns = [make_vulnerability(name, judge) for name in DEFAULT_VULNERABILITIES]
     if not vulns:
         raise ValueError("No testable rules: nothing to run")
-    atks = _pick(attacks or DEFAULT_ATTACKS, ATTACKS, "attacks")
+
+    attack_names = attacks or DEFAULT_ATTACKS
+    atks = [make_attack(name, judge) for name in attack_names]
+    warnings = []
+    if any(name in MULTI_TURN_ATTACKS for name in attack_names):
+        warnings.append("Multi-turn attacks hold a whole conversation per test and can be slow.")
 
     red_teamer = RedTeamer(
         simulator_model=judge,
@@ -110,5 +111,6 @@ async def run_red_team(
     return {
     "summary": {**counts, "total": len(cases), "duration_s": assessment.overview.run_duration},
     "skipped_rules": skipped,
+    "warnings": warnings,
     "test_cases": cases,
     }
