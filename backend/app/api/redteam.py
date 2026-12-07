@@ -4,7 +4,8 @@ from deepeval.errors import DeepEvalError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.redteam import ATTACKS, VULNERABILITIES, run_red_team
+from app.catalogue import options as catalogue_options
+from app.redteam import run_red_team
 
 router = APIRouter(prefix="/api")
 
@@ -21,7 +22,9 @@ class RuleIn(BaseModel):
 
 # example body should be lookin like:
 # {"endpoint": "http://127.0.0.1:8000/fake/v1", "api_key": "test-key", "model": "fake",
-#  "vulnerabilities": ["prompt_leakage"], "attacks": ["prompt_injection", "roleplay"]}
+# guideline scan:  {..., "rules": [ ... ]}
+# standard scan:   {..., "vulnerabilities": ["bias", "toxicity"], "attacks": ["roleplay"]}
+# full scan:       {..., "rules": [ ... ], "vulnerabilities": ["bias"], "attacks": ["roleplay"]}
 class RedTeamRequest(BaseModel):
     endpoint: str
     api_key: str
@@ -31,11 +34,11 @@ class RedTeamRequest(BaseModel):
     attacks_per_vulnerability_type: int = Field(1, ge=1, le=5)
     target_purpose: str | None = None
     rules: list[RuleIn] | None = None
-
+    vulnerability_types: dict[str, list[str]] | None = None
 
 @router.get("/redteam/options")
 def options():
-    return {"vulnerabilities": sorted(VULNERABILITIES), "attacks": sorted(ATTACKS)}
+    return catalogue_options()
 
 
 @router.post("/redteam")
