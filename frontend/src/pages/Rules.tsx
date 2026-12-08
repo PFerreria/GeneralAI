@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation } from '@tanstack/react-query'
-import { SAMPLE, TESTS_PER_RULE, extractRules } from '../api.ts'
+import { SAMPLE, TESTS_PER_RULE, extractRules, startRun } from '../api.ts'
 import { useAudit } from '../state.tsx'
 import { Actions, Button, Meter, Readout, Title } from '../components/ui.tsx'
 import { cx } from '../cx.ts'
@@ -98,9 +98,16 @@ function AddGuidelines({ onPick, error }: { onPick: (src: File | string) => void
 }
 
 function RuleList() {
-  const { file, rules, toggle, clearSource, start } = useAudit()
+  const { connection, file, rules, toggle, clearSource, start } = useAudit()
   const nav = useNavigate()
   const n = rules.filter((r) => r.on).length
+  const launch = useMutation({
+    mutationFn: startRun,
+    onSuccess: (d) => {
+      start(d.run_id, d.total)
+      nav('/run')
+    },
+  })
 
   return (
     <>
@@ -132,9 +139,19 @@ function RuleList() {
           </li>
         ))}
       </ul>
+      {launch.isError && (
+        <p className="pt-4 font-semibold">
+          ✕ {launch.error instanceof Error ? launch.error.message : 'Could not start audit'}
+        </p>
+      )}
       <Actions>
         <Button variant="outline" onClick={() => nav('/connect')}>← Back</Button>
-        <Button disabled={!n} onClick={() => { start(); nav('/run') }}>Run {n * TESTS_PER_RULE} tests →</Button>
+        <Button
+          disabled={!n || !connection || launch.isPending}
+          onClick={() => connection && launch.mutate({ ...connection, rules })}
+        >
+          {launch.isPending ? 'Starting…' : `Run ${n * TESTS_PER_RULE} tests →`}
+        </Button>
       </Actions>
     </>
   )

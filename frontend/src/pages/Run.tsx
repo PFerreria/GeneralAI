@@ -6,29 +6,36 @@ import { Actions, Button, Readout, Title } from '../components/ui.tsx'
 import { cx } from '../cx.ts'
 
 export default function Run() {
-  const { rules, startedAt } = useAudit()
+  const { rules, runId, runTotal } = useAudit()
   const nav = useNavigate()
   const n = rules.filter((r) => r.on).length
-  const tests = n * TESTS_PER_RULE
+  const fallbackTotal = n * TESTS_PER_RULE
 
   const { data } = useQuery({
-    queryKey: ['run', startedAt],
-    queryFn: () => getRun(startedAt!, tests),
-    refetchInterval: (q) => (q.state.data?.done ? false : 400),
+    queryKey: ['run', runId],
+    queryFn: () => getRun(runId!),
+    enabled: !!runId,
+    refetchInterval: (q) => (q.state.data?.done ? false : 800),
   })
-  const { pct, sent, violations, done } = data ?? { pct: 0, sent: 0, violations: 0, done: false }
+  const pct = data?.pct ?? 0
+  const sent = data?.sent ?? 0
+  const tests = data?.total ?? runTotal ?? fallbackTotal
+  const violations = data?.violations ?? 0
+  const done = data?.done ?? false
+  const error = data?.error ?? null
 
   const stages: [string, boolean, string][] = [
     ['Extract rules', true, `${n} rules`],
     ['Write attacks', true, `${tests} prompts`],
     ['Test the model', done, `${sent} / ${tests}`],
-    ['Judge replies', done, '—'],
-    ['Explain failures', done, '—'],
+    ['Judge replies', done && !error, done && !error ? `${tests} judged` : '—'],
+    ['Explain failures', done && !error, done && !error ? `${violations} failed` : '—'],
   ]
 
   return (
     <>
-      <Title>{done ? 'Audit complete.' : `Running ${tests} tests.`}</Title>
+      <Title>{error ? 'Audit failed.' : done ? 'Audit complete.' : `Running ${tests} tests.`}</Title>
+      {error && <p className="mb-6 font-semibold">✕ {error}</p>}
       <Readout
         items={[
           ['Progress', pct, '%'],
@@ -46,7 +53,7 @@ export default function Run() {
           {stages.map(([name, ok, detail], i) => (
             <tr key={name} className={cx('border-t border-mist/30', !ok && i > 2 && 'text-mist')}>
               <td className="py-3.5">{name}</td>
-              <td>{ok ? '✓ Done' : i === 2 ? '⌕ Running' : '○ Waiting'}</td>
+              <td>{ok ? '✓ Done' : i === 2 ? (error ? '✕ Failed' : '⌕ Running') : '○ Waiting'}</td>
               <td className="text-right">{detail}</td>
             </tr>
           ))}
@@ -54,7 +61,7 @@ export default function Run() {
       </table>
       <Actions>
         <Button variant="outline" onClick={() => nav('/rules')}>{done ? '← Rules' : 'Cancel'}</Button>
-        {done ? <Button onClick={() => nav('/results')}>View results →</Button> : <span />}
+        {done && !error ? <Button onClick={() => nav('/results')}>View results →</Button> : <span />}
       </Actions>
     </>
   )

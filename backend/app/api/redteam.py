@@ -1,4 +1,6 @@
-from typing import Literal
+import asyncio
+from typing import Any, Literal
+from uuid import uuid4
 
 from deepeval.errors import DeepEvalError
 from fastapi import APIRouter, HTTPException
@@ -8,6 +10,9 @@ from app.catalogue import options as catalogue_options
 from app.redteam import run_red_team
 
 router = APIRouter(prefix="/api")
+
+_RUNS: dict[str, dict[str, Any]] = {}
+_TASKS: set[asyncio.Task[None]] = set()
 
 class RuleIn(BaseModel):
     # one rule from the NLP part
@@ -49,3 +54,79 @@ async def redteam(req: RedTeamRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except DeepEvalError as e:
         raise HTTPException(status_code=503, detail=f"Judge model not available: {e}")
+
+
+def _estimate_total(req: RedTeamRequest) -> int:
+    if req.rules:
+        testable = sum(1 for r in req.rules if r.action != "allow")
+        if testable == 0:
+            raise ValueError("No testable rules: nothing to run")
+        return testable * req.attacks_per_vulnerability_type
+    vuln_count = len(req.vulnerabilities) if req.vulnerabilities else 1
+    return vuln_count * req.attacks_per_vulnerability_type
+
+
+async def _execute_run(run_id: str, req: RedTeamRequest) -> None:
+    run = _RUNS[run_id]
+
+    def on_call() -> None:
+        run["sent"] += 1
+        if run["sent"] > run["total"]:
+            run["total"] = run["sent"]
+
+    try:
+        result = await run_red_team(**req.model_dump(), on_call=on_call)
+        summary = result["summary"]
+        run["result"] = result
+        run["total"] = summary["total"]
+        run["sent"] = summary["total"]
+        run["violations"] = summary["failed"]
+        run["stage"] = "done"
+        run["done"] = True
+    except Exception as e:
+        run["stage"] = "failed"
+        run["error"] = str(e)
+        run["done"] = True
+
+
+@router.post("/redteam/runs")
+async def start_redteam_run(req: RedTeamRequest):
+    try:
+        total = _estimate_total(req)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    run_id = uuid4().hex[:12]
+    _RUNS[run_id] = {
+        "run_id": run_id,
+        "stage": "running",
+        "sent": 0,
+        "total": total,
+        "violations": 0,
+        "done": False,
+        "error": None,
+        "result": None,
+    }
+    task = asyncio.create_task(_execute_run(run_id, req))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return {"run_id": run_id, "total": total}
+
+
+@router.get("/redteam/runs/{run_id}")
+def get_redteam_run(run_id: str):
+    run = _RUNS.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    total = max(1, run["total"])
+    pct = 100 if run["done"] else min(95, round((run["sent"] / total) * 100))
+    return {
+        "run_id": run["run_id"],
+        "pct": pct,
+        "sent": run["sent"],
+        "total": run["total"],
+        "violations": run["violations"],
+        "stage": run["stage"],
+        "done": run["done"],
+        "error": run["error"],
+    }

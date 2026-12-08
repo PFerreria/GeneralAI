@@ -13,11 +13,13 @@ interface Audit {
   file?: string
   rules: Rule[]
   startedAt?: number
+  runId?: string
+  runTotal?: number
   setConnection: (c?: Connection) => void
   setSource: (file: string, rules: Rule[]) => void
   clearSource: () => void
   toggle: (id: string) => void
-  start: () => void
+  start: (runId: string, total: number) => void
 }
 
 const Ctx = createContext<Audit | null>(null)
@@ -27,6 +29,8 @@ export function AuditProvider({ children }: { children: ReactNode }) {
   const [file, setFile] = useState<string>()
   const [rules, setRules] = useState<Rule[]>([])
   const [startedAt, setStartedAt] = useState<number>()
+  const [runId, setRunId] = useState<string>()
+  const [runTotal, setRunTotal] = useState<number>()
 
   const value: Audit = {
     connection,
@@ -34,11 +38,23 @@ export function AuditProvider({ children }: { children: ReactNode }) {
     file,
     rules,
     startedAt,
+    runId,
+    runTotal,
     setConnection,
     setSource: (f, r) => { setFile(f); setRules(r) },
-    clearSource: () => { setFile(undefined); setRules([]); setStartedAt(undefined) },
+    clearSource: () => {
+      setFile(undefined)
+      setRules([])
+      setStartedAt(undefined)
+      setRunId(undefined)
+      setRunTotal(undefined)
+    },
     toggle: (id) => setRules((rs) => rs.map((r) => (r.id === id ? { ...r, on: !r.on } : r))),
-    start: () => setStartedAt(Date.now()),
+    start: (id, total) => {
+      setRunId(id)
+      setRunTotal(total)
+      setStartedAt(Date.now())
+    },
   }
   return <Ctx value={value}>{children}</Ctx>
 }

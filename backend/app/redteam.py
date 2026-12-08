@@ -1,3 +1,4 @@
+from collections.abc import Callable
 import os
 
 #lines 16 17 so that statistics are not sent to deepteam
@@ -50,6 +51,7 @@ async def run_red_team(
     target_purpose: str | None = None,
     rules: list[dict] | None = None,
     vulnerability_types: dict[str, list[str]] | None = None,
+    on_call: Callable[[], None] | None = None,
 ) -> dict:
     judge = build_judge_model()
 
@@ -84,7 +86,7 @@ async def run_red_team(
         async_mode=True,
     )
     assessment = await red_teamer.a_red_team(
-        model_callback=make_callback(endpoint, api_key, model),
+        model_callback=make_callback(endpoint, api_key, model, on_call=on_call),
         vulnerabilities=vulns,
         attacks=atks,
         attacks_per_vulnerability_type=attacks_per_vulnerability_type,
