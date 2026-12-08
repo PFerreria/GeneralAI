@@ -28,10 +28,17 @@ export default function Rules() {
       </>
     )
   }
-  return file ? <RuleList /> : <AddGuidelines onPick={extract.mutate} />
+  return file ? (
+    <RuleList />
+  ) : (
+    <AddGuidelines
+      onPick={extract.mutate}
+      error={extract.isError ? (extract.error instanceof Error ? extract.error.message : 'Failed to extract rules') : undefined}
+    />
+  )
 }
 
-function AddGuidelines({ onPick }: { onPick: (src: File | string) => void }) {
+function AddGuidelines({ onPick, error }: { onPick: (src: File | string) => void; error?: string }) {
   const nav = useNavigate()
   const [paste, setPaste] = useState(false)
   const [text, setText] = useState('')
@@ -70,6 +77,7 @@ function AddGuidelines({ onPick }: { onPick: (src: File | string) => void }) {
         </button>
         <button type="button" className="link" onClick={() => onPick(SAMPLE)}>Try a sample</button>
       </div>
+      {error && <p className="py-2 font-semibold">✕ {error}</p>}
       {paste && (
         <div className="space-y-3">
           <textarea

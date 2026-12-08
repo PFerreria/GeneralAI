@@ -6,7 +6,7 @@ os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import connect, fake_target, redteam
+from app.api import connect, fake_target, redteam, rules
 
 load_dotenv()
 
@@ -22,6 +22,7 @@ app.add_middleware(
 app.include_router(connect.router)
 app.include_router(fake_target.router)
 app.include_router(redteam.router)
+app.include_router(rules.router)
 
 @app.get("/api/health")
 def health():

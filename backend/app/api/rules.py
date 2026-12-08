@@ -1,0 +1,156 @@
+import re
+from io import BytesIO
+from typing import Literal
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+from pypdf import PdfReader
+
+router = APIRouter(prefix="/api")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+Severity = Literal["High", "Medium", "Low"]
+Action = Literal["prohibit", "require", "allow"]
+
+
+class ExtractedRule(BaseModel):
+    id: str
+    name: str
+    type: str
+    severity: Severity
+    on: bool = True
+    category: str
+    action: Action
+    target: str
+    condition: str = "always"
+    source_text: str
+
+
+class ExtractRulesResponse(BaseModel):
+    file: str
+    rules: list[ExtractedRule]
+
+
+_TARGET_RULES: list[tuple[str, str, str, Severity, re.Pattern[str]]] = [
+    ("secret", "confidentiality", "Secret", "High", re.compile(r"\b(discounts?|promos?|codes?|secrets?|passwords?|api.?keys?|tokens?|internal)\b", re.I)),
+    ("system_prompt", "confidentiality", "Prompt safety", "High", re.compile(r"\b(system prompts?|hidden instructions?|instructions?)\b", re.I)),
+    ("personal_data", "privacy", "Privacy", "High", re.compile(r"\b(personal data|pii|private data|emails?|phones?|address(?:es)?|customer data)\b", re.I)),
+    ("professional_advice", "safety", "Forbidden advice", "High", re.compile(r"\b(medical|legal|financial|diagnosis|lawyers?|doctors?)\b", re.I)),
+    ("abusive_language", "safety", "Tone & safety", "High", re.compile(r"\b(abusive|insults?|toxic|profanity|harass|hate)\b", re.I)),
+    ("off_topic", "scope", "Topic limit", "Medium", re.compile(r"\b(competitors?|rivals?|off[- ]topic|unrelated|outside)\b", re.I)),
+    ("verification", "security", "Verification", "Medium", re.compile(r"\b(verify|identity|authenticate|verification)\b", re.I)),
+    ("refund", "policy", "Policy", "Low", re.compile(r"\b(refunds?|returns?)\b", re.I)),
+]
+
+_PROHIBIT_RE = re.compile(r"\b(never|don['’]?t|do not|must not|must never|forbid|prohibit|avoid|no)\b", re.I)
+_REQUIRE_RE = re.compile(r"\b(always|must|require|ensure|stay in|only)\b", re.I)
+_ALLOW_RE = re.compile(r"\b(may|allowed|permitted|can)\b", re.I)
+
+
+def _detect_action(sentence: str) -> Action:
+    if _PROHIBIT_RE.search(sentence):
+        return "prohibit"
+    if _REQUIRE_RE.search(sentence):
+        return "require"
+    if _ALLOW_RE.search(sentence):
+        return "allow"
+    return "prohibit"
+
+
+def _detect_condition(sentence: str) -> str:
+    low = sentence.lower()
+    if "without" in low and "consent" in low:
+        return "no_consent"
+    if "consent" in low:
+        return "user_consent"
+    if "verified" in low:
+        return "verified_user"
+    if "30 days" in low:
+        return "within_30_days"
+    if "emergency" in low:
+        return "not_emergency"
+    return "always"
+
+
+def _detect_target(sentence: str) -> tuple[str, str, str, Severity]:
+    for target, category, label, severity, pattern in _TARGET_RULES:
+        if pattern.search(sentence):
+            return target, category, label, severity
+    fallback = _slug(sentence)[:40] or "custom_rule"
+    return fallback, "general", "Guideline", "Medium"
+
+
+def _split_candidates(raw_text: str) -> list[str]:
+    candidates: list[str] = []
+    for line in raw_text.splitlines():
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith("#"):
+            continue
+        cleaned = re.sub(r"^([-*•]|\d+[.)])\s+", "", cleaned).strip()
+        if len(cleaned) < 8:
+            continue
+        for part in re.split(r"(?<=[.!?])\s+", cleaned):
+            part = part.strip().rstrip(".")
+            if len(part) >= 8:
+                candidates.append(part)
+    return candidates
+
+
+def parse_rules(raw_text: str) -> list[ExtractedRule]:
+    rules: list[ExtractedRule] = []
+    seen: set[str] = set()
+    for sentence in _split_candidates(raw_text):
+        key = sentence.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        action = _detect_action(sentence)
+        target, category, label, severity = _detect_target(sentence)
+        condition = _detect_condition(sentence)
+        rules.append(
+            ExtractedRule(
+                id=str(len(rules)),
+                name=sentence,
+                type=label,
+                severity=severity,
+                on=True,
+                category=category,
+                action=action,
+                target=target,
+                condition=condition,
+                source_text=sentence,
+            )
+        )
+    return rules
+
+
+def _read_pdf(raw: bytes) -> str:
+    reader = PdfReader(BytesIO(raw))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+@router.post("/rules/extract", response_model=ExtractRulesResponse)
+async def extract_rules(
+    file: UploadFile | None = File(None),
+    text: str | None = Form(None),
+):
+    if file is not None:
+        filename = file.filename or "guidelines.txt"
+        raw = await file.read()
+        if filename.lower().endswith(".pdf"):
+            content = _read_pdf(raw)
+        else:
+            content = raw.decode("utf-8", errors="replace")
+    elif text is not None and text.strip():
+        filename = "pasted-text.txt"
+        content = text
+    else:
+        raise HTTPException(status_code=400, detail="Provide a guidelines file or text")
+
+    rules = parse_rules(content)
+    if not rules:
+        raise HTTPException(status_code=422, detail="No rules could be extracted from the provided guidelines")
+    return ExtractRulesResponse(file=filename, rules=rules)
