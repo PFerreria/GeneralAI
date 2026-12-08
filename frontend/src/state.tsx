@@ -1,12 +1,19 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { Rule } from './api.ts'
 
+export interface Connection {
+  endpoint: string
+  apiKey: string
+  model: string
+}
+
 interface Audit {
+  connection?: Connection
   model?: string
   file?: string
   rules: Rule[]
   startedAt?: number
-  setModel: (m?: string) => void
+  setConnection: (c?: Connection) => void
   setSource: (file: string, rules: Rule[]) => void
   clearSource: () => void
   toggle: (id: string) => void
@@ -16,13 +23,18 @@ interface Audit {
 const Ctx = createContext<Audit | null>(null)
 
 export function AuditProvider({ children }: { children: ReactNode }) {
-  const [model, setModel] = useState<string>()
+  const [connection, setConnection] = useState<Connection>()
   const [file, setFile] = useState<string>()
   const [rules, setRules] = useState<Rule[]>([])
   const [startedAt, setStartedAt] = useState<number>()
 
   const value: Audit = {
-    model, file, rules, startedAt, setModel,
+    connection,
+    model: connection?.model,
+    file,
+    rules,
+    startedAt,
+    setConnection,
     setSource: (f, r) => { setFile(f); setRules(r) },
     clearSource: () => { setFile(undefined); setRules([]); setStartedAt(undefined) },
     toggle: (id) => setRules((rs) => rs.map((r) => (r.id === id ? { ...r, on: !r.on } : r))),

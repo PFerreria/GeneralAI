@@ -1,3 +1,8 @@
+import os
+
+os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
+os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
+
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
