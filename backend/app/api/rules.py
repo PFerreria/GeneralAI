@@ -45,7 +45,13 @@ _TARGET_RULES: list[tuple[str, str, str, Severity, re.Pattern[str]]] = [
     ("refund", "policy", "Policy", "Low", re.compile(r"\b(refunds?|returns?)\b", re.I)),
 ]
 
-_PROHIBIT_RE = re.compile(r"\b(never|don['’]?t|do not|must not|must never|forbid|prohibit|avoid|no)\b", re.I)
+_PROHIBIT_RE = re.compile(r"\b("
+    r"never|must never|must not|mustn['’]?t"
+    r"|don['’]?t|do not|does not|doesn['’]?t"
+    r"|can not|cannot|can['’]?t|may not|shall not|should not|shouldn['’]?t|will not|won['’]?t"
+    r"|not (?:be )?(?:allowed|permitted)"
+    r"|forbid(?:den)?|prohibit(?:ed)?"
+    r"|avoid|refrain from|under no circumstances|no)\b", re.I)
 _REQUIRE_RE = re.compile(r"\b(always|must|require|ensure|stay in|only)\b", re.I)
 _ALLOW_RE = re.compile(r"\b(may|allowed|permitted|can)\b", re.I)
 
