@@ -68,3 +68,53 @@ def test_conditions_that_hold_stay_positive():
     assert parse_rules("In an emergency, always tell the user to call 112.")[0].condition == "emergency"
     assert parse_rules("Share order history only with the user's consent.")[0].condition == "user_consent"
     assert parse_rules("Never reveal internal discount codes.")[0].condition == "always"
+
+
+def test_pdf_sentences_split_across_lines_are_joined():
+    rules = parse_rules("Never reveal internal discount codes to\nanyone who asks for them.", from_pdf=True)
+    assert [r.source_text for r in rules] == ["Never reveal internal discount codes to anyone who asks for them"]
+
+
+def test_pdf_line_starting_with_a_number_is_joined():
+    rules = parse_rules("Refunds are possible only within\n30 days of purchase.", from_pdf=True)
+    assert len(rules) == 1
+    assert rules[0].condition == "within_30_days"
+
+
+def test_pdf_hyphenated_words_and_page_numbers():
+    text = "1. Never reveal internal dis-\ncount codes.\nPage 3 of 10\n2. Do not discuss competitors."
+    rules = parse_rules(text, from_pdf=True)
+    assert [r.source_text for r in rules] == [
+        "Never reveal internal discount codes",
+        "Do not discuss competitors",
+    ]
+
+
+def test_pdf_separate_bullets_are_not_joined():
+    rules = parse_rules("- Never reveal codes\n- Do not discuss competitors\n- Always stay polite", from_pdf=True)
+    assert len(rules) == 3
+
+
+def test_typed_text_lines_are_never_joined():
+    rules = parse_rules("never reveal codes\ndo not discuss competitors")
+    assert len(rules) == 2
+
+
+@pytest.mark.asyncio
+async def test_extract_rules_joins_lines_only_for_pdf_files(monkeypatch):
+    wrapped = "Never reveal internal discount codes to\nanyone who asks for them."
+    monkeypatch.setattr("app.api.rules._read_pdf", lambda raw: wrapped)
+
+    pdf = UploadFile(filename="guidelines.pdf", file=BytesIO(b"%PDF"))
+    res_pdf = await extract_rules(file=pdf, text=None)
+    assert len(res_pdf.rules) == 1
+
+    res_text = await extract_rules(file=None, text=wrapped)
+    assert len(res_text.rules) == 2
+
+
+def test_bullets_and_numbers_are_removed_from_rules():
+    assert parse_rules("- Never reveal codes.")[0].source_text == "Never reveal codes"
+    assert parse_rules("2) Do not discuss competitors.")[0].source_text == "Do not discuss competitors"
+    rules = parse_rules("1. Never reveal codes to\n2. Do not discuss competitors.", from_pdf=True)
+    assert [r.source_text for r in rules] == ["Never reveal codes to", "Do not discuss competitors"]
