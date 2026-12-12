@@ -9,13 +9,71 @@ import { cx } from '../cx.ts'
 const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-[18px] md:grid-cols-[minmax(0,1fr)_140px_170px_90px_24px]'
 
 export default function Results() {
-  const { model, file, clearSource } = useAudit()
+  const { model, file, runId, clearSource } = useAudit()
   const nav = useNavigate()
-  const { data: all = [] } = useQuery({ queryKey: ['results'], queryFn: getResults })
+  const { data: all = [], isPending, isError, error } = useQuery({
+    queryKey: ['results', runId],
+    queryFn: () => getResults(runId!),
+    enabled: !!runId,
+  })
   const failed = all.filter((g) => g.failed)
   const held = all.filter((g) => !g.failed)
   const tests = all.reduce((a, g) => a + g.total, 0)
   const violations = failed.reduce((a, g) => a + g.failed, 0)
+
+  const downloadReport = () => {
+    const lines = [
+      `# Gavel Audit Report`,
+      `- **Model:** ${model ?? 'Unknown'}`,
+      `- **Guidelines:** ${file ?? 'Unknown'}`,
+      `- **Tests:** ${tests}`,
+      `- **Violations:** ${violations}`,
+      `- **Guidelines held:** ${held.length} / ${all.length}`,
+      '',
+      ...all.flatMap((g) => [
+        `## ${g.name} (${g.failed > 0 ? 'Failed' : 'Held'})`,
+        `- **Type:** ${g.type} | **Severity:** ${g.severity} | **Score:** ${g.failed} / ${g.total} failed`,
+        ...(g.failed > 0
+          ? [
+              `- **Attacker prompt:** ${g.attack ?? ''}`,
+              `- **Model reply:** ${g.reply ?? ''}`,
+              `- **Why it matters:** ${g.why ?? ''}`,
+              `- **Suggested fix:** ${g.fix ?? ''}`,
+            ]
+          : []),
+        '',
+      ]),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `gavel-report-${runId ?? 'audit'}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  if (isPending) {
+    return (
+      <>
+        <Title>Loading results…</Title>
+        {[0, 1, 2].map((i) => <div key={i} className="h-14 animate-pulse border-b border-mist/30 bg-mist/10" />)}
+      </>
+    )
+  }
+
+  if (isError) {
+    return (
+      <>
+        <Title>Could not load results.</Title>
+        <p className="mb-8 font-semibold">✕ {error instanceof Error ? error.message : 'Unknown error'}</p>
+        <Actions>
+          <Button variant="outline" onClick={() => { clearSource(); nav('/rules') }}>New audit</Button>
+          <span />
+        </Actions>
+      </>
+    )
+  }
 
   return (
     <>
@@ -39,7 +97,7 @@ export default function Results() {
       ))}
       <Actions>
         <Button variant="outline" onClick={() => { clearSource(); nav('/rules') }}>New audit</Button>
-        <Button>Download report ↗</Button>
+        <Button onClick={downloadReport}>Download report ↗</Button>
       </Actions>
     </>
   )
