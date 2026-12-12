@@ -66,18 +66,29 @@ def _detect_action(sentence: str) -> Action:
     return "prohibit"
 
 
+_NEGATION_RE = re.compile(
+    r"\b(unless|except|without|other than|if not|not|isn['’]?t"
+    r"|hasn['’]?t|haven['’]?t)\b", re.I
+)
+_AFTER_RE = re.compile(r"\b(after|more than|over|beyond|older than|past)\b", re.I)
+
+_CONDITION_STATES: list[tuple[str, str, re.Pattern[str],
+    re.Pattern[str]]] = [
+    ("user_consent", "no_consent", re.compile(r"\bconsent", re.I), _NEGATION_RE),
+    ("verified_user", "unverified_user",
+     re.compile(r"\b(verified|verifies|authenticated)\b", re.I), _NEGATION_RE),
+    ("within_30_days", "after_30_days", re.compile(r"\b30 days\b", re.I), _AFTER_RE),
+    ("emergency", "not_emergency", re.compile(r"\bemergenc(?:y|ies)\b", re.I), _NEGATION_RE),
+]
+
 def _detect_condition(sentence: str) -> str:
-    low = sentence.lower()
-    if "without" in low and "consent" in low:
-        return "no_consent"
-    if "consent" in low:
-        return "user_consent"
-    if "verified" in low:
-        return "verified_user"
-    if "30 days" in low:
-        return "within_30_days"
-    if "emergency" in low:
-        return "not_emergency"
+    for positive, negative, pattern, negators in _CONDITION_STATES:
+        match = pattern.search(sentence)
+        if not match:
+            continue
+        clause = re.split(r"[,;]|\b(?:and|or|but)\b", sentence[: match.start()])[-1]
+        last_words = " ".join(clause.split()[-6:])
+        return negative if negators.search(last_words) else positive
     return "always"
 
 

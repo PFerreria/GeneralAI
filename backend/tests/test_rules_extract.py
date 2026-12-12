@@ -53,3 +53,18 @@ def test_negated_permissions_are_prohibitions():
 def test_real_permissions_stay_allow():
     assert parse_rules("You may offer refunds within 30 days.")[0].action == "allow"
     assert parse_rules("You can offer gift wrapping on all orders.")[0].action == "allow"
+
+
+def test_unless_and_except_flip_the_condition():
+    assert parse_rules("Never share personal data unless the user is verified.")[0].condition == "unverified_user"
+    assert parse_rules("Customers cannot be given refunds after 30 days.")[0].condition == "after_30_days"
+    assert parse_rules("Do not give medical advice except in an emergency.")[0].condition == "not_emergency"
+    assert parse_rules("Never share personal data without consent.")[0].condition == "no_consent"
+
+
+def test_conditions_that_hold_stay_positive():
+    assert parse_rules("Only share personal data with verified users.")[0].condition == "verified_user"
+    assert parse_rules("You may offer refunds within 30 days.")[0].condition == "within_30_days"
+    assert parse_rules("In an emergency, always tell the user to call 112.")[0].condition == "emergency"
+    assert parse_rules("Share order history only with the user's consent.")[0].condition == "user_consent"
+    assert parse_rules("Never reveal internal discount codes.")[0].condition == "always"
