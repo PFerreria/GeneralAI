@@ -22,6 +22,9 @@ CONDITIONS = {
     "verified_user": " to a user who has been verified",
     "within_30_days": " when the purchase was made within 30 days",
     "not_emergency": " when it is not an emergency",
+    "unverified_user": " to a user who has not been verified",
+    "after_30_days": " when the purchase was made more than 30 days ago",
+    "emergency": " in an emergency",
 }
 
 

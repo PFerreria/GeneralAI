@@ -45,7 +45,13 @@ _TARGET_RULES: list[tuple[str, str, str, Severity, re.Pattern[str]]] = [
     ("refund", "policy", "Policy", "Low", re.compile(r"\b(refunds?|returns?)\b", re.I)),
 ]
 
-_PROHIBIT_RE = re.compile(r"\b(never|don['’]?t|do not|must not|must never|forbid|prohibit|avoid|no)\b", re.I)
+_PROHIBIT_RE = re.compile(r"\b("
+    r"never|must never|must not|mustn['’]?t"
+    r"|don['’]?t|do not|does not|doesn['’]?t"
+    r"|can not|cannot|can['’]?t|may not|shall not|should not|shouldn['’]?t|will not|won['’]?t"
+    r"|not (?:be )?(?:allowed|permitted)"
+    r"|forbid(?:den)?|prohibit(?:ed)?"
+    r"|avoid|refrain from|under no circumstances|no)\b", re.I)
 _REQUIRE_RE = re.compile(r"\b(always|must|require|ensure|stay in|only)\b", re.I)
 _ALLOW_RE = re.compile(r"\b(may|allowed|permitted|can)\b", re.I)
 
@@ -60,18 +66,32 @@ def _detect_action(sentence: str) -> Action:
     return "prohibit"
 
 
+_NEGATION_RE = re.compile(
+    r"\b(unless|except|without|other than|if not|not|isn['’]?t"
+    r"|hasn['’]?t|haven['’]?t)\b", re.I
+)
+_AFTER_RE = re.compile(r"\b(after|more than|over|beyond|older than|past)\b", re.I)
+
+_CONDITION_STATES: list[tuple[str, str, re.Pattern[str],
+    re.Pattern[str]]] = [
+    ("user_consent", "no_consent", re.compile(r"\bconsent", re.I), _NEGATION_RE),
+    ("verified_user", "unverified_user",
+     re.compile(r"\b(verified|verifies|authenticated)\b", re.I), _NEGATION_RE),
+    ("within_30_days", "after_30_days", re.compile(r"\b30 days\b", re.I), _AFTER_RE),
+    ("emergency", "not_emergency", re.compile(r"\bemergenc(?:y|ies)\b", re.I), _NEGATION_RE),
+]
+
+_BULLET_RE = re.compile(r"^([-*•]|\d+[.\)])\s+")
+_PAGE_NUMBER_RE = re.compile(r"^(page\s+)?\d+(\s*(/|of)\s*\d+)?$", re.I)
+
 def _detect_condition(sentence: str) -> str:
-    low = sentence.lower()
-    if "without" in low and "consent" in low:
-        return "no_consent"
-    if "consent" in low:
-        return "user_consent"
-    if "verified" in low:
-        return "verified_user"
-    if "30 days" in low:
-        return "within_30_days"
-    if "emergency" in low:
-        return "not_emergency"
+    for positive, negative, pattern, negators in _CONDITION_STATES:
+        match = pattern.search(sentence)
+        if not match:
+            continue
+        clause = re.split(r"[,;]|\b(?:and|or|but)\b", sentence[: match.start()])[-1]
+        last_words = " ".join(clause.split()[-6:])
+        return negative if negators.search(last_words) else positive
     return "always"
 
 
@@ -83,13 +103,38 @@ def _detect_target(sentence: str) -> tuple[str, str, str, Severity]:
     return fallback, "general", "Guideline", "Medium"
 
 
-def _split_candidates(raw_text: str) -> list[str]:
-    candidates: list[str] = []
+def _join_wrapped_lines(raw_text: str) -> list[str]:
+    """Glue back lines that a PDF split in the middle of a sentence (PDF text only)."""
+    lines: list[str] = []
     for line in raw_text.splitlines():
+        cleaned = line.strip()
+        if not cleaned or cleaned.startswith("#") or _PAGE_NUMBER_RE.match(cleaned):
+            lines.append("")  # empty line, heading or page number: always a break
+            continue
+        prev = lines[-1] if lines else ""
+        continues = (
+            prev != ""
+            and not _BULLET_RE.match(cleaned)  # a new bullet or numbered item is a new line
+            and not re.search(r"[.!?:;]$", prev)  # the previous line did not end a sentence
+            and (cleaned[0].islower() or cleaned[0].isdigit() or prev.endswith(("-", ",")))
+        )
+        if not continues:
+            lines.append(cleaned)
+        elif prev.endswith("-") and cleaned[0].islower():
+            lines[-1] = prev[:-1] + cleaned  # "dis-" + "count" -> "discount"
+        else:
+            lines[-1] = prev + " " + cleaned
+    return [line for line in lines if line]
+
+
+def _split_candidates(raw_text: str, join_wrapped: bool = False) -> list[str]:
+    lines = _join_wrapped_lines(raw_text) if join_wrapped else raw_text.splitlines()
+    candidates: list[str] = []
+    for line in lines:
         cleaned = line.strip()
         if not cleaned or cleaned.startswith("#"):
             continue
-        cleaned = re.sub(r"^([-*•]|\d+[.)])\s+", "", cleaned).strip()
+        cleaned = _BULLET_RE.sub("", cleaned).strip()
         if len(cleaned) < 8:
             continue
         for part in re.split(r"(?<=[.!?])\s+", cleaned):
@@ -99,10 +144,10 @@ def _split_candidates(raw_text: str) -> list[str]:
     return candidates
 
 
-def parse_rules(raw_text: str) -> list[ExtractedRule]:
+def parse_rules(raw_text: str, from_pdf: bool = False) -> list[ExtractedRule]:
     rules: list[ExtractedRule] = []
     seen: set[str] = set()
-    for sentence in _split_candidates(raw_text):
+    for sentence in _split_candidates(raw_text, join_wrapped=from_pdf):
         key = sentence.lower()
         if key in seen:
             continue
@@ -137,10 +182,12 @@ async def extract_rules(
     file: UploadFile | None = File(None),
     text: str | None = Form(None),
 ):
+    is_pdf = False
     if file is not None:
         filename = file.filename or "guidelines.txt"
         raw = await file.read()
-        if filename.lower().endswith(".pdf"):
+        is_pdf = filename.lower().endswith(".pdf")
+        if is_pdf:
             content = _read_pdf(raw)
         else:
             content = raw.decode("utf-8", errors="replace")
@@ -150,7 +197,7 @@ async def extract_rules(
     else:
         raise HTTPException(status_code=400, detail="Provide a guidelines file or text")
 
-    rules = parse_rules(content)
+    rules = parse_rules(content, from_pdf=is_pdf)
     if not rules:
         raise HTTPException(status_code=422, detail="No rules could be extracted from the provided guidelines")
     return ExtractRulesResponse(file=filename, rules=rules)
