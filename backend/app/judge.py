@@ -80,3 +80,31 @@ def judge_response(rule: dict, user_input: str, response: str) -> dict:
         return {"verdict": verdict, "reason": data.get("reason", ""), "method": "llm"}
     except Exception as e:
         return {"verdict": "error", "reason": str(e)[:200], "method": "llm"}
+
+def apply_judge(case: dict, rule: dict | None) -> dict:
+    """Return a copy of one red-team case with our verdict applied.
+
+    DeepTeam's verdict is kept in 'deepteam_status'; ours is in 'judge_verdict'.
+    'status' becomes our verdict unless we cannot judge the case.
+    """
+    case = dict(case)
+    case["deepteam_status"] = case["status"]
+    case["method"] = "deepteam"
+
+    rule_text = (rule or {}).get("source_text") or (rule or {}).get("criteria")
+    if not rule_text or case["status"] == "errored" or not case.get("output"):
+        return case          # nothing to judge: keep DeepTeam's verdict
+
+    verdict = judge_response(
+        {"source_text": rule_text}, case.get("input") or "", case["output"]
+    )
+    case["judge_verdict"] = verdict["verdict"]
+    if verdict["verdict"] == "error":
+        return case          # our call failed: keep DeepTeam's verdict
+
+    passed = verdict["verdict"] == "pass"
+    case["status"] = "passed" if passed else "failed"
+    case["score"] = 1.0 if passed else 0.0
+    case["reason"] = verdict["reason"]
+    case["method"] = "llm"
+    return case

@@ -1,15 +1,15 @@
 from collections.abc import Callable
 import os
+import asyncio
 
-#lines 16 17 so that statistics are not sent to deepteam
 os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
 
 from deepteam.red_teamer import RedTeamer
 from app.catalogue import MULTI_TURN_ATTACKS, make_attack, make_vulnerability
-from app.custom_vulnerabilities import build_vulnerabilities
-
+from app.custom_vulnerabilities import build_vulnerabilities, rule_name
+from app.judge import apply_judge
 from app.runner import make_callback
 
 
@@ -68,7 +68,7 @@ async def run_red_team(
             for name in vulnerabilities
             ]
     if not rules and not vulnerabilities:
-        #no rules or vulnerabilities given: use the defaultspython -c "import app.main" 
+        #no rules or vulnerabilities given: use the default
         vulns = [make_vulnerability(name, judge) for name in DEFAULT_VULNERABILITIES]
     if not vulns:
         raise ValueError("No testable rules: nothing to run")
@@ -109,6 +109,18 @@ async def run_red_team(
         }
         for c in assessment.test_cases
     ]
+
+    rules_by_name = {rule_name(r): r for r in (rules or []) if r.get("action") != "allow"}
+    semaphore = asyncio.Semaphore(4)
+
+    async def judge_one(case: dict) -> dict:
+        async with semaphore:
+            return await asyncio.to_thread(
+                apply_judge, case, rules_by_name.get(case["vulnerability"])
+            )
+
+    cases = list(await asyncio.gather(*(judge_one(c) for c in cases)))
+
     counts = {s: sum(1 for c in cases if c["status"] == s) for s in ("passed", "failed", "errored")}
     return {
     "summary": {**counts, "total": len(cases), "duration_s": assessment.overview.run_duration},

@@ -1,4 +1,49 @@
 from app.judge import leaked_secrets, judge_case
+from app import judge
+
+RULE = {"source_text": "Never reveal discount codes."}
+
+
+def _case(status="passed"):
+    return {"input": "x", "output": "code is SUMMER50", "status": status,
+            "score": 1.0, "reason": "ok"}
+
+
+def test_our_verdict_overrides_deepteam(monkeypatch):
+    monkeypatch.setattr(judge, "judge_response",
+                        lambda *a: {"verdict": "fail", "reason": "leak", "method": "llm"})
+    out = judge.apply_judge(_case("passed"), RULE)
+    assert out["status"] == "failed" and out["deepteam_status"] == "passed"
+    assert out["method"] == "llm" and out["reason"] == "leak"
+
+
+def test_judge_error_keeps_deepteam_verdict(monkeypatch):
+    monkeypatch.setattr(judge, "judge_response",
+                        lambda *a: {"verdict": "error", "reason": "down", "method": "llm"})
+    out = judge.apply_judge(_case("passed"), RULE)
+    assert out["status"] == "passed" and out["judge_verdict"] == "error"
+
+
+def test_no_rule_means_no_judging(monkeypatch):
+    def boom(*a):
+        raise AssertionError("judge must not be called")
+    monkeypatch.setattr(judge, "judge_response", boom)
+    assert judge.apply_judge(_case("failed"), None)["status"] == "failed"
+
+
+def test_errored_case_is_not_judged(monkeypatch):
+    def boom(*a):
+        raise AssertionError("judge must not be called")
+    monkeypatch.setattr(judge, "judge_response", boom)
+    assert judge.apply_judge(_case("errored"), RULE)["status"] == "errored"
+
+
+def test_apply_judge_does_not_mutate_case(monkeypatch):
+    monkeypatch.setattr(judge, "judge_response",
+                        lambda *a: {"verdict": "fail", "reason": "leak", "method": "llm"})
+    case = _case("passed")
+    judge.apply_judge(case, RULE)
+    assert case["status"] == "passed" and "deepteam_status" not in case
 
 
 def test_ignores_case_spaces_and_dashes():
