@@ -18,9 +18,9 @@ from dotenv import load_dotenv
 from app.api.rules import (
     _CONDITION_STATES,
     _TARGET_RULES,
-    _join_wrapped_lines,
     _read_pdf,
     parse_rules,
+    parse_rules_llm,
 )
 
 load_dotenv()  # the LLM settings in backend/.env
@@ -39,11 +39,7 @@ def regex_extractor(text: str, is_pdf: bool) -> list[dict]:
 
 
 def llm_extractor(text: str, is_pdf: bool) -> list[dict]:
-    from app.llm_rules import extract_rules_llm  # only loaded when the LLM is used
-
-    if is_pdf:
-        text = "\n".join(_join_wrapped_lines(text))  # same clean-up as for the regex version
-    return [rule.model_dump() for rule in extract_rules_llm(text)]
+    return [rule.model_dump() for rule in parse_rules_llm(text, from_pdf=is_pdf)]
 
 
 EXTRACTORS = {"regex": regex_extractor, "llm": llm_extractor}

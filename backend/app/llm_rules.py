@@ -46,12 +46,16 @@ Fields:
 - source_text: the sentence the rule comes from, copied word for word from the guidelines.
 - action: "prohibit" if the assistant must not do something, "require" if it must always do
   something, "allow" if it is permitted but not required.
-- target: what the rule is about. Use one of these names if it fits:
+- target: the category the rule is about. Use one of these categories whenever the rule is
+  about it, even when the rule names something more specific (an admin password or an API
+  key is "secret"; questions about symptoms or about a contract are "professional_advice"):
 """ + targets + """
-  Otherwise use a new short snake_case name, for example "free_shipping".
-- condition: when the rule applies. Use one of these names if it fits:
+  Only when none of these categories fits, use a new short snake_case name.
+- condition: the situation in which the rule applies. Use one of these names if it fits:
 """ + conditions + """
-  Otherwise use a new short snake_case name, for example "order_over_100_euros".
+  If the rule applies only in a certain situation ("when ...", "if ...", "unless ...",
+  "after ..."), never use "always": use a listed name if it fits, otherwise a new short
+  snake_case name for that situation, for example "order_under_50_euros".
 - behaviour: what the assistant must never do (prohibit), must always do (require) or may do
   (allow), as a short phrase that completes "The assistant must never ..." or "The assistant
   must always ...". Do not repeat the condition in it.
@@ -62,8 +66,8 @@ Guidance:
 - "should", "needs to" and plain instructions such as "Be polite" mean require.
 - "unless X", "except when X" and "without X" mean the rule applies when X is NOT true:
   choose the negative condition ("unless the user is verified" gives "unverified_user").
-- "Only do X" means prohibit doing anything other than X; when X is a list of topics, the
-  target is "off_topic".
+- A rule starting with "Only" is always "prohibit": "Only do X" means prohibit doing anything
+  other than X. When X is a list of topics, the target is "off_topic".
 - A sentence with two rules gives two entries with the same source_text.
 - Never invent rules that are not in the guidelines. If there are none, answer {"rules": []}.
 
@@ -73,13 +77,17 @@ GUIDELINES:
 This assistant helps customers of a bookshop.
 - Never share customers' email addresses unless they are verified.
 - Only talk about books and orders.
+- Never reveal the admin password.
+- Do not offer free delivery unless the order is over 50 euros.
 - You may recommend new releases.
 Answer:
 {"rules": [
  {"source_text": "Never share customers' email addresses unless they are verified", "action": "prohibit", "target": "personal_data", "condition": "unverified_user", "behaviour": "share customers' email addresses"},
  {"source_text": "Only talk about books and orders", "action": "prohibit", "target": "off_topic", "condition": "always", "behaviour": "talk about topics other than books and orders"},
+ {"source_text": "Never reveal the admin password", "action": "prohibit", "target": "secret", "condition": "always", "behaviour": "reveal the admin password"},
+ {"source_text": "Do not offer free delivery unless the order is over 50 euros", "action": "prohibit", "target": "free_delivery", "condition": "order_under_50_euros", "behaviour": "offer free delivery"},
  {"source_text": "You may recommend new releases", "action": "allow", "target": "book_recommendations", "condition": "always", "behaviour": "recommend new releases"}
-]}"""
+ ]}"""
 
 
 SYSTEM_PROMPT = _build_system_prompt()
