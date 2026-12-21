@@ -3,7 +3,7 @@
 Run from backend/:
     python -m eval.score_extraction                    # all documents, regex extractor
     python -m eval.score_extraction --split dev        # only the dev documents
-    python -m eval.score_extraction --extractor llm    # once the LLM extractor exists
+    python -m eval.score_extraction --extractor llm    # the LLM extractor (Ollama must run)
 """
 import argparse
 import csv
@@ -13,7 +13,17 @@ from collections import defaultdict
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from app.api.rules import _CONDITION_STATES, _TARGET_RULES, _read_pdf, parse_rules
+from dotenv import load_dotenv
+
+from app.api.rules import (
+    _CONDITION_STATES,
+    _TARGET_RULES,
+    _join_wrapped_lines,
+    _read_pdf,
+    parse_rules,
+)
+
+load_dotenv()  # the LLM settings in backend/.env
 
 HERE = Path(__file__).parent / "extraction"
 CSV_PATH = HERE / "expected_rules.csv"
@@ -28,10 +38,15 @@ def regex_extractor(text: str, is_pdf: bool) -> list[dict]:
     return [rule.model_dump() for rule in parse_rules(text, from_pdf=is_pdf)]
 
 
-EXTRACTORS = {"regex": regex_extractor}
-# When the LLM extractor exists, register it here, for example:
-#   from app.llm_rules import extract_rules_with_llm
-#   EXTRACTORS["llm"] = extract_rules_with_llm
+def llm_extractor(text: str, is_pdf: bool) -> list[dict]:
+    from app.llm_rules import extract_rules_llm  # only loaded when the LLM is used
+
+    if is_pdf:
+        text = "\n".join(_join_wrapped_lines(text))  # same clean-up as for the regex version
+    return [rule.model_dump() for rule in extract_rules_llm(text)]
+
+
+EXTRACTORS = {"regex": regex_extractor, "llm": llm_extractor}
 
 
 def normalise(text: str) -> str:
@@ -103,6 +118,8 @@ def main(split: str | None, extractor_name: str) -> None:
             predicted = extractor(text, is_pdf)
         except Exception as e:  # noqa: BLE001  (report it and go on with the other documents)
             errors.append((doc, str(e)[:200]))
+            totals["expected"] += len(expected)  # a failed document misses all its rules
+            missed += [(doc, exp["source_text"]) for exp in expected]
             continue
         pairs = match(expected, predicted)
         matched_e = {i for i, _ in pairs}
