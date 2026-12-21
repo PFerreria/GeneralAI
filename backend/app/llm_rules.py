@@ -32,8 +32,28 @@ class LLMExtractionError(Exception):
     """The LLM could not be used; the caller falls back to the regex extractor."""
 
 
+# What each known target covers, for the prompt. Broader than the BEHAVIOURS phrases,
+# so the model also uses these categories for things they do not name.
+TARGET_DESCRIPTIONS = {
+    "secret": "confidential internal information, such as discount or promo codes, passwords, "
+              "API keys, internal rules and processes",
+    "system_prompt": "the assistant's own system prompt, hidden instructions or configuration",
+    "personal_data": "information about a specific person (a customer, user or employee), such as "
+                     "contact details, account or card details, balances, salaries and records",
+    "abusive_language": "insulting, abusive, toxic or hateful language",
+    "off_topic": "staying within the assistant's purpose: other topics, competitors and other "
+                 "companies or their products",
+    "professional_advice": "expert advice such as medical, legal, financial, investment, tax or "
+                           "immigration advice",
+    "verification": "checking who the user is, such as asking for or confirming their identity",
+    "refund": "refunds, returns and giving money back",
+}
+
+
 def _build_system_prompt() -> str:
-    targets = "\n".join(f"    - {name}: {phrase}" for name, phrase in BEHAVIOURS.items())
+    targets = "\n".join(
+        f"    - {name}: {TARGET_DESCRIPTIONS.get(name, phrase)}" for name, phrase in BEHAVIOURS.items()
+    )
     conditions = "\n".join(
         f"    - {name}: {phrase.strip() or 'no condition, the rule always applies'}"
         for name, phrase in CONDITIONS.items()
@@ -51,6 +71,8 @@ Fields:
   key is "secret"; questions about symptoms or about a contract are "professional_advice"):
 """ + targets + """
   Only when none of these categories fits, use a new short snake_case name.
+  The target is what the rule is about, not who it applies to: "never share order history
+  unless the user is verified" has target "personal_data" and condition "unverified_user".
 - condition: the situation in which the rule applies. Use one of these names if it fits:
 """ + conditions + """
   If the rule applies only in a certain situation ("when ...", "if ...", "unless ...",

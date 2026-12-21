@@ -6,6 +6,7 @@ from app.api.rules import _llm_target, parse_rules_llm
 from app.custom_vulnerabilities import BEHAVIOURS, CONDITIONS
 from app.llm_rules import (
     SYSTEM_PROMPT,
+    TARGET_DESCRIPTIONS,
     LLMExtractionError,
     extract_rules_llm,
     split_into_chunks,
@@ -138,6 +139,8 @@ def test_prompt_lists_every_known_target_and_condition():
         assert f"- {name}:" in SYSTEM_PROMPT
 
 
+def test_every_known_target_has_a_description():
+    assert set(TARGET_DESCRIPTIONS) == set(BEHAVIOURS)
 
 
 def test_prompt_example_is_valid_json():
