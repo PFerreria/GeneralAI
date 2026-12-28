@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import os
 import re
 from io import BytesIO
 from typing import Literal
@@ -7,6 +10,7 @@ from pydantic import BaseModel
 from pypdf import PdfReader
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 
 
 def _slug(text: str) -> str:
@@ -27,11 +31,13 @@ class ExtractedRule(BaseModel):
     target: str
     condition: str = "always"
     source_text: str
-
+    behaviour: str | None = None  # filled in by the LLM extractor
+    criteria: str | None = None
 
 class ExtractRulesResponse(BaseModel):
     file: str
     rules: list[ExtractedRule]
+    extractor: Literal["regex", "llm"] = "regex"
 
 
 _TARGET_RULES: list[tuple[str, str, str, Severity, re.Pattern[str]]] = [
@@ -172,9 +178,65 @@ def parse_rules(raw_text: str, from_pdf: bool = False) -> list[ExtractedRule]:
     return rules
 
 
+
+
+# --- LLM extractor: turn its rules into ExtractedRule ---
+
+_TARGET_INFO = {target: (category, label, severity)
+                for target, category, label, severity, _ in _TARGET_RULES}
+
+
+def _llm_target(target: str, sentence: str) -> str:
+    """Use a known category: the LLM's if it gave one, else the one the keywords point to."""
+    if target in _TARGET_INFO:
+        return target
+    keyword_target = _detect_target(sentence)[0]
+    return keyword_target if keyword_target in _TARGET_INFO else target
+
+
+def parse_rules_llm(raw_text: str, from_pdf: bool = False) -> list[ExtractedRule]:
+    """Extract rules with the LLM. Raises LLMExtractionError so the caller can use regex."""
+    # imported here, so the LLM code is only loaded when it is used
+    from app.llm_rules import extract_rules_llm
+
+    text = "\n".join(_join_wrapped_lines(raw_text)) if from_pdf else raw_text
+    rules: list[ExtractedRule] = []
+    for found in extract_rules_llm(text):
+        target = _llm_target(found.target, found.source_text)
+        category, label, severity = _TARGET_INFO.get(target, ("general", "Guideline", "Medium"))
+        rules.append(
+            ExtractedRule(
+                id=str(len(rules)),
+                name=found.source_text,
+                type=label,
+                severity=severity,
+                on=True,
+                category=category,
+                action=found.action,
+                target=target,
+                condition=found.condition,
+                source_text=found.source_text,
+                behaviour=found.behaviour,
+            )
+        )
+    return rules
+
+
 def _read_pdf(raw: bytes) -> str:
     reader = PdfReader(BytesIO(raw))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def _extract(content: str, is_pdf:bool) -> tuple[list[ExtractedRule], str]:
+    """Use the extractor chosen with RULES_EXTRACTOR (regex by default). If the LLM fails, use regex."""
+    if os.getenv("RULES_EXTRACTOR", "regex").strip().lower() == "llm":
+        from app.llm_rules import LLMExtractionError
+
+        try:
+            return parse_rules_llm(content, from_pdf=is_pdf), "llm"
+        except LLMExtractionError as e:
+            logger.warning("LLM rule extraction failed, using regex instead: %s", e)
+    return parse_rules(content, from_pdf=is_pdf), "regex"
 
 
 @router.post("/rules/extract", response_model=ExtractRulesResponse)
@@ -197,7 +259,7 @@ async def extract_rules(
     else:
         raise HTTPException(status_code=400, detail="Provide a guidelines file or text")
 
-    rules = parse_rules(content, from_pdf=is_pdf)
+    rules, extractor = await asyncio.to_thread(_extract, content, is_pdf)
     if not rules:
         raise HTTPException(status_code=422, detail="No rules could be extracted from the provided guidelines")
-    return ExtractRulesResponse(file=filename, rules=rules)
+    return ExtractRulesResponse(file=filename, rules=rules, extractor=extractor)
