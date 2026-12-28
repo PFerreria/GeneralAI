@@ -29,7 +29,82 @@ def build_judge_model():
         )
     if provider == "openai":
         return os.getenv("JUDGE_MODEL", "gpt-4o-mini")
-    raise ValueError(f"Unknown JUDGE_PROVIDER: {provider!r} (use 'openai' or 'ollama')")
+    if provider == "groq":
+        import json
+
+        from deepeval.models import DeepEvalBaseLLM
+        from openai import AsyncOpenAI, BadRequestError, OpenAI
+
+        api_key = os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise ValueError("JUDGE_PROVIDER='groq' requires GROQ_API_KEY (or OPENAI_API_KEY)")
+        model_name = os.getenv("JUDGE_MODEL", "qwen/qwen3.8-27b")
+        base_url = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+
+        class GroqJudgeModel(DeepEvalBaseLLM):
+            def __init__(self):
+                self._sync = OpenAI(api_key=api_key, base_url=base_url)
+                self._async = AsyncOpenAI(api_key=api_key, base_url=base_url)
+                super().__init__(model_name)
+
+            def load_model(self, async_mode: bool = False):
+                return self._async if async_mode else self._sync
+
+            def get_model_name(self) -> str:
+                return model_name
+
+            def _kwargs(self, prompt: str, schema=None, fallback: bool = False) -> dict:
+                messages = [{"role": "user", "content": prompt}]
+                kw: dict = {
+                    "model": model_name,
+                    "messages": messages,
+                    "temperature": 0,
+                }
+                if schema is not None:
+                    if not fallback:
+                        kw["response_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {
+                                "name": schema.__name__,
+                                "schema": schema.model_json_schema(),
+                            },
+                        }
+                    else:
+                        messages.insert(
+                            0,
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Respond with valid JSON only matching this schema: "
+                                    + json.dumps(schema.model_json_schema())
+                                ),
+                            },
+                        )
+                        kw["response_format"] = {"type": "json_object"}
+                return kw
+
+            def generate(self, prompt: str, schema=None, **_):
+                try:
+                    resp = self._sync.chat.completions.create(**self._kwargs(prompt, schema))
+                except BadRequestError:
+                    if schema is None:
+                        raise
+                    resp = self._sync.chat.completions.create(**self._kwargs(prompt, schema, fallback=True))
+                text = resp.choices[0].message.content or ""
+                return schema.model_validate_json(text) if schema else text
+
+            async def a_generate(self, prompt: str, schema=None, **_):
+                try:
+                    resp = await self._async.chat.completions.create(**self._kwargs(prompt, schema))
+                except BadRequestError:
+                    if schema is None:
+                        raise
+                    resp = await self._async.chat.completions.create(**self._kwargs(prompt, schema, fallback=True))
+                text = resp.choices[0].message.content or ""
+                return schema.model_validate_json(text) if schema else text
+
+        return GroqJudgeModel()
+    raise ValueError(f"Unknown JUDGE_PROVIDER: {provider!r} (use 'ollama', 'openai', or 'groq')")
 
 
 

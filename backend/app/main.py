@@ -20,7 +20,8 @@ app.add_middleware(
 )
 
 app.include_router(connect.router)
-app.include_router(fake_target.router)
+if os.getenv("ENABLE_FAKE_TARGET", "1") == "1":  # set to 0 once you only test real targets
+    app.include_router(fake_target.router)
 app.include_router(redteam.router)
 app.include_router(rules.router)
 

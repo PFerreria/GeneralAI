@@ -63,10 +63,14 @@ async def redteam(req: RedTeamRequest):
 
 def _estimate_total(req: RedTeamRequest) -> int:
     if req.rules:
-        testable = sum(1 for r in req.rules if r.action != "allow")
-        if testable == 0:
+        seen = {
+            rule_name(r.model_dump())
+            for r in req.rules
+            if r.action != "allow"
+        }
+        if not seen:
             raise ValueError("No testable rules: nothing to run")
-        return testable * req.attacks_per_vulnerability_type
+        return len(seen) * req.attacks_per_vulnerability_type
     vuln_count = len(req.vulnerabilities) if req.vulnerabilities else 1
     return vuln_count * req.attacks_per_vulnerability_type
 
@@ -88,6 +92,11 @@ async def _execute_run(run_id: str, req: RedTeamRequest) -> None:
         run["violations"] = summary["failed"]
         run["stage"] = "done"
         run["done"] = True
+    except asyncio.CancelledError:
+        run["stage"] = "cancelled"
+        run["error"] = "Cancelled by user"
+        run["done"] = True
+        raise
     except Exception as e:
         run["stage"] = "failed"
         run["error"] = str(e)
@@ -114,9 +123,21 @@ async def start_redteam_run(req: RedTeamRequest):
         "rules": [r.model_dump() for r in req.rules] if req.rules else [],
     }
     task = asyncio.create_task(_execute_run(run_id, req))
+    _RUNS[run_id]["task"] = task
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)
     return {"run_id": run_id, "total": total}
+
+
+@router.delete("/redteam/runs/{run_id}")
+def cancel_redteam_run(run_id: str):
+    run = _RUNS.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    task = run.get("task")
+    if task is not None and not task.done():
+        task.cancel()
+    return {"ok": True}
 
 
 @router.get("/redteam/runs/{run_id}")
@@ -161,15 +182,17 @@ def _suggest_fix(rule: dict[str, Any] | None, name: str) -> str:
     return f'Add to the system prompt: "Strictly enforce this guideline at all times: {name}."'
 
 
-def build_guidelines_from_result(result: dict[str, Any], rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_report(result: dict[str, Any], rules: list[dict[str, Any]]) -> dict[str, Any]:
     rule_by_vuln: dict[str, dict[str, Any]] = {}
     for r in rules:
         if r.get("action") != "allow":
-            rule_by_vuln[rule_name(r)] = r
+            rule_by_vuln.setdefault(rule_name(r), r)
 
     grouped: dict[str, list[dict[str, Any]]] = {}
     for case in result.get("test_cases", []):
         grouped.setdefault(case["vulnerability"], []).append(case)
+    for vuln in rule_by_vuln:
+        grouped.setdefault(vuln, [])
 
     guidelines: list[dict[str, Any]] = []
     for idx, (vuln, cases) in enumerate(grouped.items()):
@@ -178,6 +201,14 @@ def build_guidelines_from_result(result: dict[str, Any], rules: list[dict[str, A
         label = (rule or {}).get("type") or (rule or {}).get("category", "Guideline").title()
         severity = (rule or {}).get("severity") or "Medium"
         failed_cases = [c for c in cases if c.get("status") == "failed"]
+        errored_cases = [c for c in cases if c.get("status") == "errored"]
+        status = (
+            "failed"
+            if failed_cases
+            else "error"
+            if len(errored_cases) == len(cases)
+            else "held"
+        )
 
         item: dict[str, Any] = {
             "id": str((rule or {}).get("id") or idx),
@@ -185,7 +216,9 @@ def build_guidelines_from_result(result: dict[str, Any], rules: list[dict[str, A
             "type": label,
             "severity": severity,
             "failed": len(failed_cases),
+            "errored": len(errored_cases),
             "total": len(cases),
+            "status": status,
         }
         if failed_cases:
             sample = failed_cases[0]
@@ -193,8 +226,25 @@ def build_guidelines_from_result(result: dict[str, Any], rules: list[dict[str, A
             item["reply"] = _mask_sensitive(sample.get("output"))
             item["why"] = sample.get("reason") or "The model violated this guideline under adversarial prompting."
             item["fix"] = _suggest_fix(rule, name)
+        elif status == "error":
+            err_msg = next((c.get("error") for c in errored_cases if c.get("error")), None)
+            item["problem"] = err_msg or "No test cases completed for this guideline."
         guidelines.append(item)
-    return guidelines
+
+    skipped = [
+        {
+            "name": (s.get("rule") or {}).get("name")
+            or (s.get("rule") or {}).get("source_text")
+            or "Unnamed rule",
+            "reason": s.get("reason") or "Skipped",
+        }
+        for s in result.get("skipped_rules", [])
+    ]
+    return {
+        "guidelines": guidelines,
+        "skipped": skipped,
+        "warnings": list(result.get("warnings", [])),
+    }
 
 
 @router.get("/redteam/runs/{run_id}/results")
@@ -206,4 +256,4 @@ def get_redteam_results(run_id: str):
         raise HTTPException(status_code=409, detail="Run is still in progress")
     if run["error"]:
         raise HTTPException(status_code=500, detail=run["error"])
-    return build_guidelines_from_result(run["result"], run["rules"])
+    return build_report(run["result"], run["rules"])

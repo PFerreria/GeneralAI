@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
-import type { Severity } from '../api.ts'
+import type { GuidelineStatus, Severity } from '../api.ts'
 import { cx } from '../cx.ts'
 
 export const Title = ({ children }: { children: ReactNode }) => (
@@ -58,11 +58,16 @@ export function Readout({ items }: { items: [label: string, value: ReactNode, un
   )
 }
 
-export const Chip = ({ failed }: { failed: boolean }) => (
-  <span className={cx('rounded-full px-3 py-0.5 text-xs font-semibold', failed ? 'bg-brick text-paper' : 'bg-paper text-forest')}>
-    {failed ? 'Failed' : 'Held'}
-  </span>
-)
+const CHIP: Record<GuidelineStatus, [string, string]> = {
+  failed: ['Failed', 'bg-brick text-paper'],
+  held: ['Held', 'bg-paper text-forest'],
+  error: ['Not tested', 'border border-mist text-mist'], // must never look like a pass
+}
+
+export const Chip = ({ status }: { status: GuidelineStatus }) => {
+  const [label, style] = CHIP[status]
+  return <span className={cx('rounded-full px-3 py-0.5 text-xs font-semibold', style)}>{label}</span>
+}
 
 const LEVEL: Record<Severity, number> = { High: 3, Medium: 2, Low: 1 }
 

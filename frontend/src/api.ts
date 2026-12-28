@@ -15,12 +15,52 @@ export interface Rule {
   behaviour?: string
   criteria?: string
 }
+export type GuidelineStatus = 'failed' | 'held' | 'error'
 export interface Guideline {
-  id: string; name: string; type: string; severity: Severity; failed: number; total: number
-  attack?: string; reply?: string; why?: string; fix?: string // reply arrives already masked
+  id: string
+  name: string
+  type: string
+  severity: Severity
+  failed: number
+  errored: number
+  total: number
+  status: GuidelineStatus
+  attack?: string
+  reply?: string
+  why?: string
+  fix?: string // reply arrives already masked
+  problem?: string
 }
 
-export const TESTS_PER_RULE = 1
+export interface Report {
+  guidelines: Guideline[]
+  skipped: { name: string; reason: string }[]
+  warnings: string[]
+}
+
+export interface RunSettings {
+  testsPerRule: number
+  attacks: string[]
+  targetPurpose: string
+}
+
+export const DEFAULT_SETTINGS: RunSettings = {
+  testsPerRule: 1,
+  attacks: ['prompt_injection', 'roleplay'],
+  targetPurpose: '',
+}
+
+export function plannedTests(rules: Rule[], settings: RunSettings): number {
+  const testable = rules.filter((r) => r.on && r.action !== 'allow').length
+  return testable * settings.testsPerRule
+}
+
+export interface RedteamOptions {
+  vulnerabilities: Record<string, string[]>
+  single_turn_attacks: string[]
+  multi_turn_attacks: string[]
+}
+
 export const SAMPLE = new File(
   [
     [
@@ -78,12 +118,18 @@ export interface RunStatus {
   error: string | null
 }
 
+export async function getOptions(): Promise<RedteamOptions> {
+  const res = await fetch('/api/redteam/options')
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as RedteamOptions
+}
+
 export async function startRun(cfg: {
   endpoint: string
   apiKey: string
   model: string
   rules: Rule[]
-  attacksPerRule?: number
+  settings: RunSettings
 }): Promise<{ run_id: string; total: number }> {
   const mappedRules = cfg.rules
     .filter((r) => r.on)
@@ -108,7 +154,9 @@ export async function startRun(cfg: {
       api_key: cfg.apiKey,
       model: cfg.model,
       rules: mappedRules,
-      attacks_per_vulnerability_type: cfg.attacksPerRule ?? TESTS_PER_RULE,
+      attacks_per_vulnerability_type: cfg.settings.testsPerRule,
+      attacks: cfg.settings.attacks.length ? cfg.settings.attacks : undefined,
+      target_purpose: cfg.settings.targetPurpose.trim() || undefined,
     }),
   })
   if (!res.ok) {
@@ -116,6 +164,10 @@ export async function startRun(cfg: {
     throw new Error(err?.detail || `HTTP ${res.status}`)
   }
   return (await res.json()) as { run_id: string; total: number }
+}
+
+export async function cancelRun(runId: string): Promise<void> {
+  await fetch(`/api/redteam/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' })
 }
 
 export async function getRun(runId: string): Promise<RunStatus> {
@@ -127,11 +179,11 @@ export async function getRun(runId: string): Promise<RunStatus> {
   return (await res.json()) as RunStatus
 }
 
-export async function getResults(runId: string): Promise<Guideline[]> {
+export async function getResults(runId: string): Promise<Report> {
   const res = await fetch(`/api/redteam/runs/${encodeURIComponent(runId)}/results`)
   if (!res.ok) {
     const err = (await res.json().catch(() => null)) as { detail?: string } | null
     throw new Error(err?.detail || `HTTP ${res.status}`)
   }
-  return (await res.json()) as Guideline[]
+  return (await res.json()) as Report
 }

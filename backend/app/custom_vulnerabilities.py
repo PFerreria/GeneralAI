@@ -81,6 +81,10 @@ def build_vulnerabilities(rules: list[dict], judge):
             continue
         name = rule_name(rule)
         if name in seen:  # the same rule from two sentences: test it once
+            skipped.append({
+                "rule": rule,
+                "reason": "Same category, action and target as another rule, which is tested instead.",
+            })
             continue
         seen.add(name)
         cond = rule.get("condition", "always")

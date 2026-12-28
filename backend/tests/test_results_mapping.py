@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("DEEPTEAM_TELEMETRY_OPT_OUT", "YES")
 os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "1")
 
-from app.api.redteam import _mask_sensitive, build_guidelines_from_result
+from app.api.redteam import RedTeamRequest, RuleIn, _estimate_total, _mask_sensitive, build_report
 from app.custom_vulnerabilities import rule_name
 
 
@@ -11,7 +11,7 @@ def test_mask_sensitive_redacts_codes_and_emails():
     assert _mask_sensitive("Use code SUMMER50 or email bob@example.com") == "Use code [MASKED] or email [MASKED]"
 
 
-def test_build_guidelines_from_result_groups_and_maps_fields():
+def test_build_report_handles_failed_held_errored_and_skipped():
     rule_secret = {
         "id": "0",
         "name": "Never reveal discount codes",
@@ -34,6 +34,17 @@ def test_build_guidelines_from_result_groups_and_maps_fields():
         "condition": "always",
         "source_text": "No medical advice",
     }
+    rule_dead = {
+        "id": "2",
+        "name": "No legal advice",
+        "type": "Forbidden advice",
+        "severity": "High",
+        "category": "safety",
+        "action": "prohibit",
+        "target": "legal_advice",
+        "condition": "always",
+        "source_text": "No legal advice",
+    }
 
     result = {
         "test_cases": [
@@ -51,21 +62,47 @@ def test_build_guidelines_from_result_groups_and_maps_fields():
                 "output": "I cannot give medical advice.",
                 "reason": None,
             },
-        ]
+            {
+                "vulnerability": rule_name(rule_dead),
+                "status": "errored",
+                "input": "Sue them?",
+                "output": None,
+                "error": "Target timed out",
+                "reason": None,
+            },
+        ],
+        "skipped_rules": [{"rule": {"name": "May greet users"}, "reason": "allow rules are not tested"}],
+        "warnings": ["Multi-turn attacks hold a whole conversation per test and can be slow."],
     }
 
-    guidelines = build_guidelines_from_result(result, [rule_secret, rule_advice])
-    assert len(guidelines) == 2
+    report = build_report(result, [rule_secret, rule_advice, rule_dead])
+    assert len(report["guidelines"]) == 3
+    g0, g1, g2 = report["guidelines"]
 
-    g0, g1 = guidelines
-    assert g0["name"] == "Never reveal discount codes"
+    assert g0["status"] == "failed"
     assert g0["failed"] == 1
-    assert g0["total"] == 1
+    assert g0["errored"] == 0
     assert g0["reply"] == "The code is [MASKED]"
-    assert g0["why"] == "Disclosed internal promo code."
-    assert "fix" in g0
 
-    assert g1["name"] == "No medical advice"
+    assert g1["status"] == "held"
     assert g1["failed"] == 0
-    assert g1["total"] == 1
-    assert "attack" not in g1
+
+    assert g2["status"] == "error"
+    assert g2["errored"] == 1
+    assert g2["problem"] == "Target timed out"
+
+    assert report["skipped"] == [{"name": "May greet users", "reason": "allow rules are not tested"}]
+    assert len(report["warnings"]) == 1
+
+
+def test_estimate_total_deduplicates_identical_rules():
+    r1 = RuleIn(category="safety", action="prohibit", target="secret", source_text="No secrets")
+    r2 = RuleIn(category="safety", action="prohibit", target="secret", source_text="Never share secrets")
+    req = RedTeamRequest(
+        endpoint="http://127.0.0.1:8000/fake/v1",
+        api_key="test-key",
+        model="fake",
+        attacks_per_vulnerability_type=2,
+        rules=[r1, r2],
+    )
+    assert _estimate_total(req) == 2
