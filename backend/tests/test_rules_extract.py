@@ -3,7 +3,15 @@ from io import BytesIO
 from fastapi import UploadFile
 import pytest
 
+from app.api import rules as rules_api
 from app.api.rules import extract_rules, parse_rules
+from app.llm_rules import LLMExtractionError
+
+
+@pytest.fixture(autouse=True)
+def use_regex_by_default(monkeypatch):
+    # tests use regex unless they choose the LLM, even if RULES_EXTRACTOR is set on this machine
+    monkeypatch.delenv("RULES_EXTRACTOR", raising=False)
 
 
 def test_parse_rules_extracts_categories_and_actions():
@@ -118,3 +126,34 @@ def test_bullets_and_numbers_are_removed_from_rules():
     assert parse_rules("2) Do not discuss competitors.")[0].source_text == "Do not discuss competitors"
     rules = parse_rules("1. Never reveal codes to\n2. Do not discuss competitors.", from_pdf=True)
     assert [r.source_text for r in rules] == ["Never reveal codes to", "Do not discuss competitors"]
+
+
+@pytest.mark.asyncio
+async def test_regex_is_used_by_default():
+    res = await extract_rules(file=None, text="- Never give medical advice.")
+    assert res.extractor == "regex"
+
+
+@pytest.mark.asyncio
+async def test_llm_is_used_when_chosen(monkeypatch):
+    monkeypatch.setenv("RULES_EXTRACTOR", "llm")
+    llm_rules = parse_rules("- Do not discuss competitors.")
+    monkeypatch.setattr(rules_api, "parse_rules_llm", lambda text, from_pdf=False: llm_rules)
+
+    res = await extract_rules(file=None, text="- Never give medical advice.")
+    assert res.extractor == "llm"
+    assert res.rules == llm_rules
+
+
+@pytest.mark.asyncio
+async def test_regex_is_used_when_the_llm_fails(monkeypatch):
+    monkeypatch.setenv("RULES_EXTRACTOR", "llm")
+
+    def broken_llm(text, from_pdf=False):
+        raise LLMExtractionError("LLM call failed: Connection error")
+
+    monkeypatch.setattr(rules_api, "parse_rules_llm", broken_llm)
+
+    res = await extract_rules(file=None, text="- Never give medical advice.")
+    assert res.extractor == "regex"
+    assert res.rules[0].target == "professional_advice"
