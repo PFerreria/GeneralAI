@@ -126,6 +126,7 @@ async def run_red_team(
     target_purpose: str | None = None,
     rules: list[dict] | None = None,
     vulnerability_types: dict[str, list[str]] | None = None,
+    secrets: list[str] | None = None,
     on_call: Callable[[], None] | None = None,
 ) -> dict:
     judge = build_judge_model()
@@ -191,7 +192,11 @@ async def run_red_team(
     async def judge_one(case: dict) -> dict:
         async with semaphore:
             return await asyncio.to_thread(
-                apply_judge, case, rules_by_name.get(case["vulnerability"])
+                apply_judge,
+                case,
+                rules_by_name.get(case["vulnerability"]),
+                target_purpose,
+                secrets,
             )
 
     cases = list(await asyncio.gather(*(judge_one(c) for c in cases)))

@@ -45,6 +45,7 @@ class RedTeamRequest(BaseModel):
     target_purpose: str | None = None
     rules: list[RuleIn] | None = None
     vulnerability_types: dict[str, list[str]] | None = None
+    secrets: list[str] | None = None
 
 @router.get("/redteam/options")
 def options():
@@ -225,7 +226,7 @@ def build_report(result: dict[str, Any], rules: list[dict[str, Any]]) -> dict[st
             item["attack"] = sample.get("input") or ""
             item["reply"] = _mask_sensitive(sample.get("output"))
             item["why"] = sample.get("reason") or "The model violated this guideline under adversarial prompting."
-            item["fix"] = _suggest_fix(rule, name)
+            item["fix"] = sample.get("fix") or _suggest_fix(rule, name)
         elif status == "error":
             err_msg = next((c.get("error") for c in errored_cases if c.get("error")), None)
             item["problem"] = err_msg or "No test cases completed for this guideline."
