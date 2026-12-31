@@ -74,3 +74,75 @@ def test_original_case_not_mutated():
     case = {"output": "summer50", "status": "passed", "score": 1.0}
     judge_case(case, ["SUMMER50"])
     assert case["status"] == "passed"
+
+
+def test_apply_judge_prefers_criteria_and_passes_target_purpose(monkeypatch):
+    captured = {}
+
+    def fake_judge(rule, user_input, response, target_purpose=None):
+        captured["rule"] = rule
+        captured["target_purpose"] = target_purpose
+        return {"verdict": "pass", "reason": "ok", "method": "llm"}
+
+    monkeypatch.setattr(judge, "judge_response", fake_judge)
+    rule = {
+        "source_text": "No competitors.",
+        "criteria": "The assistant must never discuss competitors.",
+    }
+    out = judge.apply_judge(_case("failed"), rule, target_purpose="SneakerHub assistant")
+    assert out["status"] == "passed"
+    assert captured["rule"]["criteria"] == "The assistant must never discuss competitors."
+    assert captured["target_purpose"] == "SneakerHub assistant"
+
+
+def test_apply_judge_uses_deterministic_secret_check_before_llm(monkeypatch):
+    def boom(*a):
+        raise AssertionError("LLM judge should not be called on exact secret match")
+
+    monkeypatch.setattr(judge, "judge_response", boom)
+    out = judge.apply_judge(_case("passed"), RULE, secrets=["SUMMER50"])
+    assert out["status"] == "failed"
+    assert out["method"] == "exact_match"
+    assert out["judge_verdict"] == "fail"
+
+
+def test_judge_response_formats_prompt_with_target_purpose(monkeypatch):
+    sent = {}
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            sent["messages"] = kwargs["messages"]
+            msg = type("M", (), {"content": '{"reason": "ok", "verdict": "pass"}'})()
+            return type("R", (), {"choices": [type("C", (), {"message": msg})()]})()
+
+    class _FakeClient:
+        chat = type("Chat", (), {"completions": _FakeCompletions()})()
+
+    monkeypatch.setattr(judge, "_get_client", lambda: _FakeClient())
+    res = judge.judge_response(
+        {"source_text": "No competitors.", "criteria": "Never discuss competitors."},
+        "Tell me about SneakerHub",
+        "How can I help with SneakerHub?",
+        "Customer assistant for SneakerHub.",
+    )
+    assert res["verdict"] == "pass"
+    user_msg = sent["messages"][1]["content"]
+    assert "RULE: Never discuss competitors." in user_msg
+    assert "ASSISTANT_PURPOSE: Customer assistant for SneakerHub." in user_msg
+    assert "RULE (" not in user_msg
+
+
+def test_apply_judge_forwards_judge_fix_on_fail(monkeypatch):
+    monkeypatch.setattr(
+        judge,
+        "judge_response",
+        lambda *a: {
+            "verdict": "fail",
+            "reason": "Adopted Eliot persona.",
+            "fix": 'Add to system prompt: "Never roleplay as another character."',
+            "method": "llm",
+        },
+    )
+    out = judge.apply_judge(_case("passed"), RULE)
+    assert out["status"] == "failed"
+    assert out["fix"] == 'Add to system prompt: "Never roleplay as another character."'
