@@ -29,6 +29,20 @@ def build_judge_model():
         )
     if provider == "openai":
         return os.getenv("JUDGE_MODEL", "gpt-4o-mini")
+    if provider == "openai_compatible":
+        from deepeval.models import LocalModel
+
+        kwargs = {"max_tokens": int(os.getenv("DEEPTEAM_MAX_TOKENS", "6000"))}
+        effort = os.getenv("DEEPTEAM_REASONING_EFFORT")
+        if effort:
+            kwargs["reasoning_effort"] = effort
+        return LocalModel(
+            model=os.getenv("JUDGE_OPENAI_MODEL", "gpt-4o-mini"),
+            api_key=os.getenv("OPENAI_API_KEY"),
+            base_url=os.getenv("JUDGE_BASE_URL"),
+            generation_kwargs=kwargs,
+        )
+    raise ValueError(f"Unknown JUDGE_PROVIDER: {provider!r} (use 'openai' or 'ollama')")
     if provider == "groq":
         import json
 

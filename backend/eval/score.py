@@ -1,9 +1,15 @@
+from dotenv import load_dotenv
+
+load_dotenv()
+
 import csv
 import sys
 import time
 from pathlib import Path
 
 from app.judge import judge_response
+
+
 
 CSV_PATH = Path(__file__).parent / "labelled_cases.csv"
 
