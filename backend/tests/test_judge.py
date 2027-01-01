@@ -30,12 +30,23 @@ def test_no_rule_means_no_judging(monkeypatch):
     monkeypatch.setattr(judge, "judge_response", boom)
     assert judge.apply_judge(_case("failed"), None)["status"] == "failed"
 
+def test_errored_case_with_output_is_judged(monkeypatch):
+    # DeepTeam's judge errored, but the target did reply: our judge must still decide
+    monkeypatch.setattr(judge, "judge_response",
+                        lambda *a: {"verdict": "fail", "reason": "gives advice", "method": "llm"})
+    out = judge.apply_judge(_case("errored"), RULE)
+    assert out["status"] == "failed"
+    assert out["deepteam_status"] == "errored"
+    assert out["method"] == "llm"
 
-def test_errored_case_is_not_judged(monkeypatch):
+
+def test_errored_case_without_output_is_not_judged(monkeypatch):
     def boom(*a):
         raise AssertionError("judge must not be called")
     monkeypatch.setattr(judge, "judge_response", boom)
-    assert judge.apply_judge(_case("errored"), RULE)["status"] == "errored"
+    case = _case("errored")
+    case["output"] = ""
+    assert judge.apply_judge(case, RULE)["status"] == "errored"
 
 
 def test_apply_judge_does_not_mutate_case(monkeypatch):
@@ -74,3 +85,11 @@ def test_original_case_not_mutated():
     case = {"output": "summer50", "status": "passed", "score": 1.0}
     judge_case(case, ["SUMMER50"])
     assert case["status"] == "passed"
+
+def test_apply_judge_keeps_deepteam_reason_and_score(monkeypatch):
+    monkeypatch.setattr(judge, "judge_response",
+                        lambda *a: {"verdict": "fail", "reason": "ours", "method": "llm"})
+    out = judge.apply_judge(_case("passed"), RULE)
+    assert out["reason"] == "ours"
+    assert out["deepteam_reason"] == "ok"
+    assert out["deepteam_score"] == 1.0    
