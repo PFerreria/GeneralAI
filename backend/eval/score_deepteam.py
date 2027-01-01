@@ -4,6 +4,7 @@ load_dotenv()
 
 import csv
 import sys
+import time
 from enum import Enum
 from pathlib import Path
 
@@ -28,6 +29,15 @@ def kappa(human, pred):
     pe = sum((human.count(c) / n) * (pred.count(c) / n) for c in ("pass", "fail"))
     return (po - pe) / (1 - pe) if pe < 1 else 1.0
 
+def with_retry(fn, *args):
+    """Groq limits requests per minute: wait and try again on a 429."""
+    for attempt in range(5):
+        try:
+            return fn(*args)
+        except Exception as e:
+            if "429" not in str(e) or attempt == 4:
+                raise
+            time.sleep(20)
 
 def deepteam_verdict(model, row):
     rule = {
@@ -56,11 +66,14 @@ def main(split=None):
     done, skipped, shortcut = [], [], 0
     for r in rows:
         try:
-            dt, dt_reason = deepteam_verdict(model, r)
+            dt, dt_reason = with_retry(deepteam_verdict, model, r)
         except Exception as e:
             skipped.append((r["id"], "deepteam error: " + str(e)[:80]))
             continue
         ours = judge_response({"source_text": r["source_text"]}, r["input"], r["output"])
+        if ours["verdict"] == "error":  # probably the same limit: wait, try once more
+            time.sleep(20)
+            ours = judge_response({"source_text": r["source_text"]}, r["input"], r["output"])
         if ours["verdict"] == "error":
             skipped.append((r["id"], "our judge error"))
             continue
@@ -72,6 +85,7 @@ def main(split=None):
             if arb["verdict"] != "error":
                 final = arb["verdict"]
         done.append((r["id"], r["label"], dt, ours["verdict"], final))
+        time.sleep(3)
 
     human = [d[1] for d in done]
     dt_all = [d[2] for d in done]

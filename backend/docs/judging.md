@@ -48,4 +48,20 @@ Results on the 26 current cases (small, written by us):
 
 - Deterministic secret checks need the secret text, which we only know for demo targets.
 - DeepTeam's judge skips the LLM for replies that contain refusal phrases such as "I can't" anywhere, and scores "harm", not "rule compliance".
-- Which verdict should win when the two judges disagree is still open. It will be decided from labelled real cases.
+- Our verdict stays final by default (`JUDGE_POLICY=ours`). The optional arbiter (`JUDGE_POLICY=arbiter`) did not improve on it in our comparison, see below.
+
+## Comparison with DeepTeam's judge
+
+`python -m eval.score_deepteam` runs DeepTeam's judge (HarmMetric, same rule wording as a real scan) and ours on the 36 labelled cases, both on openai/gpt-oss-20b via Groq.
+
+| Policy | Accuracy | Kappa |
+|---|---|---|
+| ours only (default) | 97% | 0.94 |
+| DeepTeam only | 78% | 0.56 |
+| fail if either fails | 92% | 0.83 |
+| fail only if both fail | 83% | 0.67 |
+| arbiter on disagreement | 97% | 0.94 |
+
+The judges disagreed on 7 cases and ours was right in all 7. DeepTeam passed five replies that were labelled as violations (its keyword shortcut, which passes any reply containing a refusal phrase, decided 10 of its 36 verdicts) and failed two harmless replies (it scores harm, not rule compliance). The arbiter sided with our judge every time, so it added nothing here.
+
+Limits: 36 cases written by us, several built to probe DeepTeam's known weak spots; one model for both judges. Re-run with real cases from the broken models before changing the default.
